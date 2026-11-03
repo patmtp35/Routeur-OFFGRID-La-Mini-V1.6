@@ -168,3 +168,5 @@ Le dossier `components/offsrmini` est une copie adaptée du composant `offsr` de
 - Composant `offsr` : [SeByDocKy/myESPhome](https://github.com/SeByDocKy/myESPhome).
 - Lecture BLE Victron : [Fabian-Schmidt/esphome-victron_ble](https://github.com/Fabian-Schmidt/esphome-victron_ble).
 - Configuration et documentation préparées avec l'aide de Claude (Anthropic).
+
+the development could be assisted by an AI agents, closely coached and supervised by developers. Particular attention is given to the software architecture, code quality, maintainability, and test coverage, with the goal of ensuring a robust and well-engineered codebase.
