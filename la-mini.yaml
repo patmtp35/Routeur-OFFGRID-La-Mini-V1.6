@@ -1,12 +1,14 @@
 ##############################################################################
-# LA MINI sous ESPHome : routeur solaire off-grid, batterie 24 V ou 48 V (flag `battery_voltage` + jumper de la carte)
+# LA MINI sous ESPHome : routeur solaire off-grid, batterie 12 V, 24 V ou 48 V (sélecteur de l'interface + jumper de la carte)
 # Matériel : PCB mini V1.0b (ESP32 Wemos D1 mini32, triac BTA41 + MOC3021S, pince Hall DC,
 #            diviseur de tension batterie, OLED SSD1306, DS18B20). Pas de PZEM, pas de sortie 2.
 # Régulation : composant `offsr` de SeByDocKy (PID sur le courant batterie, 3 consignes par zone de tension).
 #
 # MISE EN ROUTE
-#   1. components/offsrmini est dans le dépôt (./prepare-offsr.sh le recrée depuis Seby) ; components/offsr d'un autre routeur n'est pas touché
-#      Régler `battery_voltage` (24 ou 48) comme le jumper de la carte, avant de compiler.
+#   1. le composant offsrmini est téléchargé par ESPHome depuis le dépôt GitHub (voir external_components) : rien à copier ;
+#      components/offsr d'un autre routeur n'est pas touché
+#      Placer le jumper de la carte sur 12, 24 ou 48 V, puis régler `battery_voltage` (choix initial) à la même valeur ;
+#      ensuite le sélecteur « Batterie : tension nominale » de l'interface prend le relais (sans recompiler).
 #   2. renseigner wifi_ssid / wifi_password plus bas (en clair : ne pas publier ce fichier rempli)
 #   3. premier flash par USB, banc d'essai : ampoule ou radiateur, JAMAIS la batterie réelle d'abord
 #   4. calibrer (voir plus bas), puis seulement activer `Routeur activation`
@@ -48,16 +50,43 @@ substitutions:
   pin_sda: "GPIO21"
   pin_scl: "GPIO22"
 
-  # ---- tension de la batterie : 24 ou 48 ----
-  # DOIT correspondre au jumper de la carte (il choisit la résistance basse du diviseur de tension). Ce flag :
-  #   - fixe le gain du diviseur pour la mesure autonome ;
-  #   - fixe les seuils de départ d'offsr : 24 -> 27,0 / 28,0 / 27,6 V (gel 24 V) ; 48 -> 53,0 / 55,8 / 55,6 V (valeurs de Seby).
-  # Seuils déjà mémorisés en flash : non écrasés (les modifier dans l'interface).
+  # ---- composant offsrmini : téléchargé par ESPHome depuis le dépôt GitHub (une seule source de vérité) ----
+  # Branche ou étiquette du dépôt patmtp35/Routeur-OFFGRID-La-Mini-V1.6. "main" = dernière version publiée.
+  # (ESPHome n'accepte pas un identifiant de commit abrégé : utiliser une branche ou une étiquette.)
+  offsrmini_ref: "selecteur-12-24-48v"
+
+  # ---- tension de la batterie : 12, 24 ou 48 ----
+  # Choix initial, appliqué au PREMIER démarrage seulement ; ensuite le sélecteur « Batterie : tension nominale »
+  # de l'interface décide (12 / 24 / 48 V, sans recompiler). Il DOIT correspondre au jumper de la carte : il ne le
+  # déplace pas, et le jumper choisit la résistance basse du diviseur de tension. Le sélecteur fixe :
+  #   - le gain du diviseur pour la mesure autonome ;
+  #   - les bornes des 3 curseurs de seuils de tension ;
+  #   - les seuils de départ d'offsr, réécrits UNIQUEMENT quand tu changes la tension dans le sélecteur
+  #     (jamais au redémarrage : tes réglages en flash sont conservés).
   battery_voltage: "24"
   # Diviseur de la carte V1.0b (lu sur le schéma) : R haute = R4 20 k ; R basse selon le jumper : 12 V 4,7 k (R6), 24 V 2,2 k (R5), 48 V 1 k (R3).
   vbat_r_high_k: "20.0"
+  vbat_r_low_12_k: "4.7"
   vbat_r_low_24_k: "2.2"
   vbat_r_low_48_k: "1.0"
+  # Bornes des curseurs et seuils de départ (démarrage / déchargée / chargée), par tension nominale.
+  # 12 V = valeurs SUPPOSÉES (gel / plomb ouvert, absorption ~14,2 V) : à valider avec ta batterie.
+  # 48 V = valeurs d'origine de Seby : à adapter à ta batterie (une LiFePO4 plafonnant vers 54,9 V : 53,0 / 54,5 / 54,7).
+  v12_min: "10.0"
+  v12_max: "16.0"
+  v12_starting: "13.2"
+  v12_discharged: "13.8"
+  v12_charged: "14.0"
+  v24_min: "20.0"
+  v24_max: "32.0"
+  v24_starting: "27.0"
+  v24_discharged: "27.6"
+  v24_charged: "28.0"
+  v48_min: "40.0"
+  v48_max: "64.0"
+  v48_starting: "53.0"
+  v48_discharged: "55.6"
+  v48_charged: "55.8"
 
   # ---- mesure autonome : valeurs de départ des réglages mémorisés ----
   vbat_corr_default: "1.0"       # facteur de correction de la tension, à calibrer au multimètre
@@ -84,7 +113,7 @@ substitutions:
 esphome:
   name: ${name}
   friendly_name: ${friendly_name}
-  comment: "Routeur solaire off-grid ${battery_voltage} V - PCB mini V1.0b"
+  comment: "Routeur solaire off-grid - PCB mini V1.0b"
 
 esp32:
   board: wemos_d1_mini32
@@ -121,13 +150,28 @@ time:
     timezone: ${time_timezone}
 
 external_components:
+  # offsrmini : copie renommée du composant offsr de Seby, adaptée 12 / 24 / 48 V (dossier components/ du dépôt).
+  # Elle cohabite avec un éventuel `offsr` d'un autre routeur sans y toucher.
   - source:
-      type: local
-      path: components
-    components: [offsrmini]   # copie renommée : le components/offsr de l'autre routeur reste intact
+      type: git
+      url: https://github.com/patmtp35/Routeur-OFFGRID-La-Mini-V1.6
+      ref: ${offsrmini_ref}
+    components: [offsrmini]
+    refresh: 0s               # re-télécharge à chaque compilation ; "1d" une fois la version figée
+  # Hors ligne, ou pour modifier le composant : copier components/offsrmini à côté du YAML et remplacer la source par
+  #   - source: { type: local, path: components }
+  #     components: [offsrmini]
+
+  # api_resync (Seby, MIT) : resserre les bornes des curseurs de seuils quand on change la tension nominale, puis
+  # re-synchronise Home Assistant / l'interface (l'API se reconnecte au bout de quelques secondes).
+  - source: github://SeByDocKy/myESPhome@main
+    components: [api_resync]
+    refresh: 1d               # "0s" pour re-télécharger à chaque compilation
 
   # Lecteur BLE des annonces Victron
-  - source: github://Fabian-Schmidt/esphome-victron_ble
+  # Fork corrigé pour ESPHome >= 2026.11 (str_snprintf supprimé), épinglé sur un commit (même source que patmtp35/offsr-24-48v).
+  # Compile avec logger: level INFO ou DEBUG ; en VERBOSE il reste un format_hex_pretty() à corriger dans victron_ble.cpp.
+  - source: github://Kendzione/esphome-victron_ble@b9c6358b72320fd89d54f4d52614ec6d53fe6849
     refresh: 0s
 
 ###################################
@@ -206,6 +250,20 @@ victron_ble:
     bindkey: ${smartshunt_bindkey}
 
 ###################################
+### Sélecteur de tension : api_resync + mémoire du dernier choix
+###################################
+api_resync:
+  min_interval: 5s
+  delay: 500ms
+
+globals:
+  # -1 = jamais choisi : au 1er démarrage, les seuils par défaut du choix initial sont appliqués
+  - id: last_nominal_idx
+    type: int
+    restore_value: yes
+    initial_value: '-1'
+
+###################################
 ### OffSR
 ###################################
 offsrmini:
@@ -213,7 +271,7 @@ offsrmini:
     battery_current_id: bc_smoothed
     battery_voltage_id: bv
     output_id: dimmer
-    battery_voltage: ${battery_voltage}   # profil de seuils de départ : 24 ou 48 (même valeur que le jumper)
+    battery_voltage: ${battery_voltage}   # seuils par défaut au premier démarrage (12, 24 ou 48) ; ensuite c'est le sélecteur
     # pas de power_id : pas de PZEM, la détection de coupure thermostat est désactivée
 
 ###################################
@@ -238,6 +296,55 @@ select:
       - "SmartShunt via HA"
     initial_option: "Autonome (pince + diviseur)"
     entity_category: config
+
+  # Tension nominale du pack, modifiable à la volée (doit correspondre au jumper de la carte).
+  # Au démarrage (restauration) : seules les bornes des curseurs sont ajustées.
+  # Au changement par l'utilisateur : bornes + seuils par défaut de la nouvelle tension.
+  - platform: template
+    id: battery_nominal_sel
+    name: "Batterie : tension nominale"
+    optimistic: true
+    restore_value: true
+    options:
+      - "12 V"
+      - "24 V"
+      - "48 V"
+    initial_option: "${battery_voltage} V"
+    entity_category: config
+    web_server: { sorting_weight: 50 }
+    on_value:
+      then:
+        - api_resync.set_number_range:
+            number_id: ui_v_starting
+            min_value: !lambda 'return i == 0 ? ${v12_min}f : (i == 1 ? ${v24_min}f : ${v48_min}f);'
+            max_value: !lambda 'return i == 0 ? ${v12_max}f : (i == 1 ? ${v24_max}f : ${v48_max}f);'
+            step: 0.1
+        - api_resync.set_number_range:
+            number_id: ui_v_charged
+            min_value: !lambda 'return i == 0 ? ${v12_min}f : (i == 1 ? ${v24_min}f : ${v48_min}f);'
+            max_value: !lambda 'return i == 0 ? ${v12_max}f : (i == 1 ? ${v24_max}f : ${v48_max}f);'
+            step: 0.1
+        - api_resync.set_number_range:
+            number_id: ui_v_discharged
+            min_value: !lambda 'return i == 0 ? ${v12_min}f : (i == 1 ? ${v24_min}f : ${v48_min}f);'
+            max_value: !lambda 'return i == 0 ? ${v12_max}f : (i == 1 ? ${v24_max}f : ${v48_max}f);'
+            step: 0.1
+        - if:
+            condition:
+              lambda: 'return id(last_nominal_idx) != (int) i;'
+            then:
+              - number.set:
+                  id: ui_v_starting
+                  value: !lambda 'return i == 0 ? ${v12_starting}f : (i == 1 ? ${v24_starting}f : ${v48_starting}f);'
+              - number.set:
+                  id: ui_v_discharged
+                  value: !lambda 'return i == 0 ? ${v12_discharged}f : (i == 1 ? ${v24_discharged}f : ${v48_discharged}f);'
+              - number.set:
+                  id: ui_v_charged
+                  value: !lambda 'return i == 0 ? ${v12_charged}f : (i == 1 ? ${v24_charged}f : ${v48_charged}f);'
+              - globals.set:
+                  id: last_nominal_idx
+                  value: !lambda 'return (int) i;'
 
   # Multiplicateur de Kp/Ki/Kd (10 / 1 / 0.1 / 0.01), ajouté par Seby. Défaut 1 : ne change rien.
   - platform: offsrmini
@@ -309,12 +416,15 @@ number:
       name: "Consigne courant : floating (A)"
       web_server: { sorting_weight: 120 }
     starting_battery_voltage:
+      id: ui_v_starting
       name: "Tension de démarrage (V)"
       web_server: { sorting_weight: 60 }
     discharged_battery_voltage:
+      id: ui_v_discharged
       name: "Tension seuil déchargée (V)"
       web_server: { sorting_weight: 70 }
     charged_battery_voltage:
+      id: ui_v_charged
       name: "Tension seuil chargée (V)"
       web_server: { sorting_weight: 80 }
     kp:
@@ -402,7 +512,11 @@ sensor:
       float v = id(adc_vbat).state;
       if (isnan(v)) return NAN;
       // diviseur de la carte : tension ADC x (R haute + R basse) / R basse, R basse choisie par le jumper
-      const float r_low = (${battery_voltage} == 48) ? ${vbat_r_low_48_k} : ${vbat_r_low_24_k};
+      // (le sélecteur « Batterie : tension nominale » doit être sur la même position que le jumper)
+      auto nominal = id(battery_nominal_sel).active_index();
+      const float r_low = (nominal.has_value() && *nominal == 0) ? ${vbat_r_low_12_k}
+                        : (nominal.has_value() && *nominal == 2) ? ${vbat_r_low_48_k}
+                        : ${vbat_r_low_24_k};
       return v * ((${vbat_r_high_k} + r_low) / r_low) * id(cal_vbat_gain).state;
     filters:
       - sliding_window_moving_average:
