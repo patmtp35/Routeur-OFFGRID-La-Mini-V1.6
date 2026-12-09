@@ -144,12 +144,15 @@ Vérifié (banc du 26/10/2026 : batterie LiFePO4 48 V, SmartShunt en BLE, flag `
   - Pendant ce test, la maison a imposé des variations de charge d'environ 2 kW (cycle de la machine à laver, appareil de cuisine non mesuré, nuages sur le solaire). Le courant a dévié de −15 à +29 A, puis la sortie est revenue autour de 0,6 en moins de 2 minutes, sans oscillation entretenue. Quand la machine à laver s'est arrêtée (environ 200 W en moins), le courant net a monté de 3,8 A, ce qu'on attend.
 - Pince Hall : avec « Pince : sens inversé » activé sur cette installation, le gain de départ de 32 A/V donne +13,7 A en moyenne (60 mesures) pour 13,3 A au SmartShunt, soit environ 3 % d'écart.
 
+Vérifié sur le pool 24 V gel réel de Boisezon (vacances de la Toussaint 2026, observation de Patrick, sans mesure enregistrée), profil 24 V (seuils 27,0 / 27,6 / 28,0 V), avec un radiateur soufflant modifié (version christof48) :
+
+- Le radiateur a chauffé quand il y avait du surplus solaire et que la batterie était pleine.
+
 Non testé :
 
-- Le pool 24 V gel réel et le profil 24 V (seuils 27,0 / 27,6 / 28,0 V).
 - **Le sélecteur de tension 12 / 24 / 48 V à la volée n'a pas été compilé ni essayé sur la carte.** Il reprend le montage de la version `offsr` à la volée de patmtp35/offsr-24-48v, testée sur un autre appareil le 07/12/2026 (bascule des 3 modes, bornes ajustées, seuils conservés au redémarrage). Le profil 12 V n'a aucune valeur validée.
 - Le diviseur avec le moins de la batterie relié à la masse de la carte (voir Calibration).
-- La régulation sur la charge réelle du pool (24 V, gel), le réglage fin du PID (seul le multiplicateur à 0,1 a été essayé, Ki et Kd sont à 0), sur une durée de plus de quelques heures, et le mode « SmartShunt via HA ».
+- Sur le pool 24 V gel : le courant tenu autour de la consigne, le passage absorption / floating et le réglage du PID (seul le multiplicateur à 0,1 a été mesuré, sur le banc 48 V ; Ki et Kd sont à 0), sur une durée de plus de quelques heures. Le mode « SmartShunt via HA » n'a pas été essayé non plus.
 - Les seuils de tension pour une batterie LiFePO4 : les valeurs 48 V (53,0 / 55,8 / 55,6 V) sont celles de Seby, pas calculées pour ce type de batterie.
 
 Limites connues :
