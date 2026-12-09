@@ -171,7 +171,7 @@ Le dossier `components/offsrmini` est une copie adaptée du composant `offsr` de
 
 - Matériel et firmware d'origine : [SeByDocKy/routeur_solaire](https://github.com/SeByDocKy/routeur_solaire), équipe Discord Réseautonome.
 - Composant `offsr` : [SeByDocKy/myESPhome](https://github.com/SeByDocKy/myESPhome).
-- Lecture BLE Victron : [Fabian-Schmidt/esphome-victron_ble](https://github.com/Fabian-Schmidt/esphome-victron_ble).
+- Lecture BLE Victron : [Fabian-Schmidt/esphome-victron_ble](https://github.com/Fabian-Schmidt/esphome-victron_ble), en utilisant le fork corrigé pour ESPHome 2026.11 [Kendzione/esphome-victron_ble](https://github.com/Kendzione/esphome-victron_ble) épinglé sur le commit `b9c6358`.
 - Configuration et documentation préparées avec l'aide de Claude (Anthropic).
 
 the development could be assisted by an AI agents, closely coached and supervised by developers. Particular attention is given to the software architecture, code quality, maintainability, and test coverage, with the goal of ensuring a robust and well-engineered codebase.
