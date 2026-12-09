@@ -8,11 +8,16 @@
 # Valeurs de départ du profil 24 V (modifiables ensuite dans l'interface, mémorisées en flash) :
 #          V24_START=27.0 V24_CHARGED=28.0 V24_DISCH=27.6 OUT_MIN=0.0 SP_CHARGE=15.0 ./prepare-offsr.sh
 # Le profil 48 V garde les valeurs d'origine de Seby (53.0 / 55.8 / 55.6 V).
+# Le profil 12 V (13.2 / 14.0 / 13.8 V : valeurs SUPPOSÉES, gel / plomb, absorption ~14,2 V) est modifiable par
+#          V12_START=13.2 V12_CHARGED=14.0 V12_DISCH=13.8 ./prepare-offsr.sh
 set -euo pipefail
 
 V24_START="${V24_START:-27.0}"     # en dessous : sortie forcée à 0
 V24_CHARGED="${V24_CHARGED:-28.0}" # au-dessus : consigne "floating"
 V24_DISCH="${V24_DISCH:-27.6}"     # en dessous : consigne "charging"
+V12_START="${V12_START:-13.2}"     # profil 12 V : valeurs supposées, à valider avec la batterie
+V12_CHARGED="${V12_CHARGED:-14.0}"
+V12_DISCH="${V12_DISCH:-13.8}"
 OUT_MIN="${OUT_MIN:-0.0}"          # 0.18 d'origine : inadapté à un triac, la sortie ne descendrait jamais sous 18 %
 SP_CHARGE="${SP_CHARGE:-15.0}"     # 20 A d'origine = limite de la pince HSTS016L, qui sature vers 19 A
 
@@ -38,7 +43,8 @@ cp -r "$src" components/offsrmini
 rm -f components/offsrmini/*.orig components/offsrmini/*.rej components/offsrmini/testoffsr.yaml
 find components/offsrmini -type f \( -name '*.h' -o -name '*.cpp' -o -name '*.py' -o -name '*.yaml' \) -exec sed -i 's/\r$//' {} +
 
-V24_START="$V24_START" V24_CHARGED="$V24_CHARGED" V24_DISCH="$V24_DISCH" OUT_MIN="$OUT_MIN" SP_CHARGE="$SP_CHARGE" \
+V24_START="$V24_START" V24_CHARGED="$V24_CHARGED" V24_DISCH="$V24_DISCH" \
+V12_START="$V12_START" V12_CHARGED="$V12_CHARGED" V12_DISCH="$V12_DISCH" OUT_MIN="$OUT_MIN" SP_CHARGE="$SP_CHARGE" \
 python3 -I - <<'PY'
 import os, re, glob, sys
 
@@ -59,11 +65,12 @@ for p in glob.glob(base + "*/__init__.py"):
         write(p, s.replace('DEPENDENCIES = ["offsr"]', 'DEPENDENCIES = ["offsrmini"]')); n += 1
 if n != 5: sys.exit(f"échec : DEPENDENCIES ({n} fichiers au lieu de 5)")
 
-# 2. bornes des tensions : 20-64 V (couvre 24 V et 48 V ; 45-60 V d'origine)
+# 2. bornes des tensions : 10-64 V (couvre 12, 24 et 48 V ; 45-60 V d'origine). Le sélecteur de tension de
+#    la-mini.yaml les resserre ensuite à la volée (api_resync.set_number_range).
 p = base + "number/__init__.py"; s = read(p)
 for name, lo, hi in (("starting", "45.0", "60.0"), ("charged", "50.0", "60.0"), ("discharged", "45.0", "60.0")):
     s = replace_once(s, f"{name}_battery_voltage_config, min_value={lo}, max_value={hi}",
-                        f"{name}_battery_voltage_config, min_value=20.0, max_value=64.0", f"bornes {name}")
+                        f"{name}_battery_voltage_config, min_value=10.0, max_value=64.0", f"bornes {name}")
 write(p, s)
 
 # 3. offsr.h : valeurs de départ output_min / consigne de charge, et setter du profil de tension
@@ -84,17 +91,19 @@ setter = """  // offsrmini : valeurs de départ des 3 seuils de tension selon le
 """
 write(p, s[:ins] + setter + s[ins:])
 
-# 4. __init__.py : option battery_voltage (24 ou 48)
+# 4. __init__.py : option battery_voltage (12, 24 ou 48)
 p = base + "__init__.py"; s = read(p)
 s = replace_once(s, "CONF_POWER_ID = 'power_id'\n", "CONF_POWER_ID = 'power_id'\nCONF_BATTERY_VOLTAGE = 'battery_voltage'\n", "constante")
 s = replace_once(s, "          cv.Optional(CONF_POWER_ID): cv.use_id(sensor.Sensor),\n",
                     "          cv.Optional(CONF_POWER_ID): cv.use_id(sensor.Sensor),\n"
-                    "          cv.Optional(CONF_BATTERY_VOLTAGE, default=24): cv.one_of(24, 48, int=True),\n", "schéma")
+                    "          cv.Optional(CONF_BATTERY_VOLTAGE, default=24): cv.one_of(12, 24, 48, int=True),\n", "schéma")
 s = s.rstrip("\n") + f"""
 
-    # offsrmini : profil de batterie. 24 V : valeurs ci-dessous ; 48 V : valeurs d'origine de Seby.
+    # offsrmini : profil de batterie. 12 V : valeurs supposées ; 24 V : valeurs ci-dessous ; 48 V : valeurs d'origine de Seby.
     if config[CONF_BATTERY_VOLTAGE] == 48:
         cg.add(var.set_default_battery_voltages(53.0, 55.8, 55.6))
+    elif config[CONF_BATTERY_VOLTAGE] == 12:
+        cg.add(var.set_default_battery_voltages({os.environ['V12_START']}, {os.environ['V12_CHARGED']}, {os.environ['V12_DISCH']}))
     else:
         cg.add(var.set_default_battery_voltages({os.environ['V24_START']}, {os.environ['V24_CHARGED']}, {os.environ['V24_DISCH']}))
 """
@@ -106,4 +115,4 @@ cp "$tmp/doc/"* components/offsrmini/ 2>/dev/null || true
 # licence MIT de l'amont (à la racine de myESPhome) : la version la plus récente remplace celle qui a été conservée
 [ -f "$src/../../LICENSE" ] && cp "$src/../../LICENSE" components/offsrmini/LICENSE || true
 
-echo "OK : components/offsrmini prêt (profil 24 V : ${V24_START} / ${V24_CHARGED} / ${V24_DISCH} V, output_min ${OUT_MIN}, consigne charge ${SP_CHARGE} A)"
+echo "OK : components/offsrmini prêt (profil 12 V : ${V12_START} / ${V12_CHARGED} / ${V12_DISCH} V ; profil 24 V : ${V24_START} / ${V24_CHARGED} / ${V24_DISCH} V, output_min ${OUT_MIN}, consigne charge ${SP_CHARGE} A)"

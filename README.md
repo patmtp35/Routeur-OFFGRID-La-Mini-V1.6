@@ -1,6 +1,6 @@
-# La Mini sous ESPHome : routeur solaire off-grid 24 V ou 48 V
+# La Mini sous ESPHome : routeur solaire off-grid 12 V, 24 V ou 48 V
 
-Reprise sous [ESPHome](https://esphome.io) du matériel de « la mini » (carte PCB V1.0b du projet [SeByDocKy/routeur_solaire](https://github.com/SeByDocKy/routeur_solaire), Réseautonome). Le routeur détourne le surplus solaire d'un pack de batteries (24 V ou 48 V, au choix par un flag et le jumper de la carte) vers une résistance (radiateur, ballon) via le triac de la carte.
+Reprise sous [ESPHome](https://esphome.io) du matériel de « la mini » (carte PCB V1.0b du projet [SeByDocKy/routeur_solaire](https://github.com/SeByDocKy/routeur_solaire), Réseautonome). Le routeur détourne le surplus solaire d'un pack de batteries (12 V, 24 V ou 48 V, au choix par le jumper de la carte et un sélecteur de l'interface) vers une résistance (radiateur, ballon) via le triac de la carte.
 
 La régulation est le composant `offsr` de SeByDocKy ([myESPhome](https://github.com/SeByDocKy/myESPhome)) : PID sur le courant net de la batterie, avec une consigne différente selon la tension (charge, absorption, floating).
 
@@ -24,7 +24,7 @@ Broches (identiques au firmware d'origine) : triac GPIO27, passage par zéro GPI
 | Fichier | Rôle |
 |---|---|
 | `la-mini.yaml` | Configuration ESPHome complète. Tout se règle dans les `substitutions` en haut. Pas de `!secret`. |
-| `components/offsrmini/` | Copie du composant `offsr` de Seby adaptée au 24 V et au 48 V (option `battery_voltage`). Les modifications sont listées dans [`MODIFICATIONS.md`](components/offsrmini/MODIFICATIONS.md), le diff exact est dans `offsrmini-vs-upstream.diff`. |
+| `components/offsrmini/` | Téléchargé par ESPHome depuis ce dépôt (`external_components`, branche ou étiquette réglée par `offsrmini_ref`). Copie du composant `offsr` de Seby adaptée au 12 V, au 24 V et au 48 V (option `battery_voltage`). Les modifications sont listées dans [`MODIFICATIONS.md`](components/offsrmini/MODIFICATIONS.md), le diff exact est dans `offsrmini-vs-upstream.diff`. |
 | `prepare-offsr.sh` | Recrée `components/offsrmini` à partir de la dernière version de Seby, avec les mêmes modifications. Facultatif. |
 | `docs/` | Capture de la page de l'appareil dans Home Assistant pendant le banc du 26/10/2026 (preuve de concept). |
 
@@ -32,29 +32,33 @@ Le code de `offsrmini` est de SeByDocKy (commit `12fb7b5` de myESPhome, 25/10/20
 
 ## Installation
 
-1. **Copier le dossier `components/offsrmini`** à côté de `la-mini.yaml` (dans le dossier de tes configs ESPHome, par exemple `/config/esphome/components/`). Il peut cohabiter avec un `components/offsr` existant sans y toucher.
-   Pour le recréer depuis la dernière version de Seby, ou avec d'autres valeurs de départ : `./prepare-offsr.sh` (bash : Git Bash, WSL ou le terminal de Home Assistant), par exemple
+1. **Rien à copier pour le composant** : ESPHome télécharge `components/offsrmini` depuis ce dépôt à la compilation (`external_components` de `la-mini.yaml`, accès internet nécessaire). Il cohabite avec un `components/offsr` existant sans y toucher. `offsrmini_ref` (dans les `substitutions`) choisit la branche ou l'étiquette ; `main` donne la dernière version publiée. Pour figer une version, crée une étiquette sur GitHub et mets-la dans `offsrmini_ref`.
+   Hors ligne, ou pour modifier le composant : copie le dossier `components/offsrmini` à côté de `la-mini.yaml` (par exemple `/config/esphome/components/`) et remplace la source par `type: local, path: components` (exemple en commentaire dans le YAML).
+   Pour recréer le composant depuis la dernière version de Seby, ou avec d'autres valeurs de départ : `./prepare-offsr.sh` (bash : Git Bash, WSL ou le terminal de Home Assistant), par exemple
    `V24_START=27.0 V24_CHARGED=28.0 V24_DISCH=27.6 OUT_MIN=0.0 SP_CHARGE=15.0 ./prepare-offsr.sh`
 2. **Renseigner le YAML** : `wifi_ssid` et `wifi_password`, et pour le SmartShunt en BLE `smartshunt_mac` et `smartshunt_bindkey` (VictronConnect, Produit, Infos, clé de chiffrement). Pour le mode via Home Assistant, `ha_voltage_entity` et `ha_current_entity`.
 3. **Compiler et flasher** (ESPHome Builder ou `esphome run`). Le premier flash se fait par USB.
 
 Ne publie jamais le YAML rempli avec tes vrais identifiants.
 
-## 24 V ou 48 V
+## 12 V, 24 V ou 48 V
 
-La carte a un **jumper** qui choisit la résistance basse de son diviseur de tension : 12 V, 24 V ou 48 V. Le flag `battery_voltage` de `la-mini.yaml` (`"24"` ou `"48"`) **doit être réglé comme ce jumper**. Il fait deux choses :
+La carte a un **jumper** qui choisit la résistance basse de son diviseur de tension : 12 V, 24 V ou 48 V. Dans l'interface, le sélecteur **« Batterie : tension nominale »** (12 V / 24 V / 48 V) **doit être sur la même position que ce jumper**. Il ne déplace pas le jumper : il règle trois choses.
 
-- **Mesure autonome** : le gain du diviseur est calculé d'après le schéma de la carte V1.0b (R haute 20 kΩ ; R basse 2,2 kΩ pour le 24 V, 1 kΩ pour le 48 V), soit un rapport d'environ 10,1 en 24 V et 21 en 48 V. Les valeurs sont dans les `substitutions` (`vbat_r_high_k`, `vbat_r_low_24_k`, `vbat_r_low_48_k`).
-- **Seuils de départ d'`offsr`** : 24 → 27,0 / 28,0 / 27,6 V ; 48 → 53,0 / 55,8 / 55,6 V (valeurs d'origine de Seby). Un seuil déjà mémorisé en flash n'est pas écrasé : le modifier dans l'interface.
+- **Mesure autonome** : le gain du diviseur est calculé d'après le schéma de la carte V1.0b (R haute 20 kΩ ; R basse 4,7 kΩ pour le 12 V, 2,2 kΩ pour le 24 V, 1 kΩ pour le 48 V), soit un rapport d'environ 5,3 en 12 V, 10,1 en 24 V et 21 en 48 V. Les valeurs sont dans les `substitutions` (`vbat_r_high_k`, `vbat_r_low_12_k`, `vbat_r_low_24_k`, `vbat_r_low_48_k`).
+- **Bornes des trois curseurs de seuils de tension** : 10–16 V en 12 V, 20–32 V en 24 V, 40–64 V en 48 V (composant `api_resync` de Seby ; l'interface se reconnecte quelques secondes à chaque changement).
+- **Seuils de départ d'`offsr`** (démarrage / déchargée / chargée), réécrits **uniquement quand tu changes la tension dans le sélecteur**, jamais au redémarrage : 12 → 13,2 / 13,8 / 14,0 V (**valeurs supposées**, gel ou plomb, à valider avec ta batterie) ; 24 → 27,0 / 27,6 / 28,0 V ; 48 → 53,0 / 55,6 / 55,8 V (valeurs d'origine de Seby, pas calculées pour une LiFePO4). Toutes sont dans les `substitutions` (`v12_*`, `v24_*`, `v48_*`).
+
+Le flag `battery_voltage` de `la-mini.yaml` (`"12"`, `"24"` ou `"48"`) ne donne que le **choix initial** du sélecteur au premier démarrage. Ensuite, le changer et recompiler **ne change plus rien** : c'est le sélecteur qui décide.
 
 > [!CAUTION]
-> **Changer `battery_voltage` et recompiler ne change pas les réglages déjà enregistrés dans la carte.** Seuils de tension, consignes de courant, Kp/Ki/Kd, multiplicateur, sorties min et max, et interrupteurs (dont « Routeur activation ») sont restaurés depuis la flash après une mise à jour OTA. Une carte réglée en 48 V (démarrage 53,0 V) qui passe en 24 V ne démarre donc jamais : la tension du pool reste sous le seuil de démarrage et la sortie est forcée à 0. Inversement, des seuils trop bas ou trop hauts pour la batterie empêchent le routeur de finir l'absorption.
+> **Les réglages sont enregistrés dans la flash de la carte et survivent à une mise à jour OTA.** Seuils de tension, consignes de courant, Kp/Ki/Kd, multiplicateur, sorties min et max, et interrupteurs (dont « Routeur activation ») sont restaurés au redémarrage. Une carte réglée en 48 V (démarrage 53,0 V) dont on n'a pas changé le sélecteur ne démarre jamais sur un pool 24 V : la tension reste sous le seuil de démarrage et la sortie est forcée à 0.
 >
-> Après un changement de profil : mettre « Routeur activation » sur OFF, ressaisir les trois seuils de tension, vérifier les consignes de courant et le multiplicateur, contrôler la tension affichée au multimètre, puis seulement réactiver.
+> **Changer le sélecteur réécrit les trois seuils** par ceux de la nouvelle tension, mais ne touche ni aux consignes de courant ni aux autres réglages. Après un changement : mettre « Routeur activation » sur OFF, vérifier les seuils, les consignes de courant et le multiplicateur, contrôler la tension affichée au multimètre, puis seulement réactiver.
+>
+> **Mise à jour d'une carte qui tourne déjà avec une ancienne version** : au premier démarrage, le sélecteur prend la valeur du flag `battery_voltage` et **réécrit les trois seuils** par ceux de cette tension. Note tes seuils avant la mise à jour.
 
-Le 12 V n'est pas géré par le flag. La mesure ne couvre qu'environ 31 V en position 24 V et 65 V en position 48 V (entrée ADC limitée à ~3,1 V).
-
-Si le flag et le jumper ne correspondent pas, la tension affichée est fausse d'un facteur ~2 : la sécurité « source perdue » ne le détecte pas.
+La mesure ne couvre qu'environ 16 V en position 12 V, 31 V en position 24 V et 65 V en position 48 V (entrée ADC limitée à ~3,1 V). Si le sélecteur et le jumper ne correspondent pas, la tension locale affichée est fausse (jusqu'à un facteur ~4 entre 12 V et 48 V) : la sécurité « source perdue » ne le détecte pas. Avec la source « SmartShunt », la tension locale n'est pas utilisée par la régulation, mais les bornes et les seuils le sont toujours.
 
 ## Sources de mesure
 
@@ -101,7 +105,7 @@ Le PID part de Kp 4, Ki 0, Kd 0 (valeurs de Seby). En mode incrémental, la sort
 
 ## Entités principales
 
-- Réglages : source de mesure, calibration (correction de tension, gain et zéro pince, sens), température max, consignes de courant (charge, absorption, floating), seuils de tension (démarrage, déchargée, chargée), Kp/Ki/Kd, multiplicateur PID (10 / 1 / 0,1 / 0,01, défaut 1), sortie min/max.
+- Réglages : source de mesure, calibration (correction de tension, gain et zéro pince, sens), température max, consignes de courant (charge, absorption, floating), tension nominale de la batterie (12 / 24 / 48 V), seuils de tension (démarrage, déchargée, chargée), Kp/Ki/Kd, multiplicateur PID (10 / 1 / 0,1 / 0,01, défaut 1), sortie min/max.
 - Commandes : Routeur activation, gel de la régulation, mode PID complet, sens inversé, **Puissance manuelle** (curseur 0–100 %, pour tester le triac avec le gel de la régulation activé).
 - Mesures : tension et courant locaux, SmartShunt BLE, tension et courant utilisés par `offsr`, courant lissé, sortie, consigne, erreur, température, ADC bruts (diagnostic).
 - Écran : 2 pages alternées toutes les 3 s (tension, courant, sortie, état du routage ; source, consigne, température).
@@ -142,7 +146,8 @@ Vérifié (banc du 26/10/2026 : batterie LiFePO4 48 V, SmartShunt en BLE, flag `
 
 Non testé :
 
-- Le pool 24 V gel réel et le profil 24 V (seuils 27,0 / 28,0 / 27,6 V).
+- Le pool 24 V gel réel et le profil 24 V (seuils 27,0 / 27,6 / 28,0 V).
+- **Le sélecteur de tension 12 / 24 / 48 V à la volée n'a pas été compilé ni essayé sur la carte.** Il reprend le montage de la version `offsr` à la volée de patmtp35/offsr-24-48v, testée sur un autre appareil le 07/12/2026 (bascule des 3 modes, bornes ajustées, seuils conservés au redémarrage). Le profil 12 V n'a aucune valeur validée.
 - Le diviseur avec le moins de la batterie relié à la masse de la carte (voir Calibration).
 - La régulation sur la charge réelle du pool (24 V, gel), le réglage fin du PID (seul le multiplicateur à 0,1 a été essayé, Ki et Kd sont à 0), sur une durée de plus de quelques heures, et le mode « SmartShunt via HA ».
 - Les seuils de tension pour une batterie LiFePO4 : les valeurs 48 V (53,0 / 55,8 / 55,6 V) sont celles de Seby, pas calculées pour ce type de batterie.
