@@ -1,0 +1,729 @@
+##############################################################################
+# LA MAXI sous ESPHome : routeur solaire off-grid, batterie 48 V, 2 sorties triac (bascule par température)
+# Matériel : PCB maxi v1.1c du projet SeByDocKy/routeur_solaire (ESP32, 2 triacs BTA41 + MOC3021, pince Hall DC,
+#            diviseur de tension batterie FIXE 48 V (20 k / 1 k), OLED SSD1306, DS18B20, relais statique, PZEM-004T en option).
+#            Dérivé de ../la-mini.yaml ; lire maxi/README.md avant de flasher. NON TESTÉ sur une carte maxi.
+# Régulation : composant `offsr` de SeByDocKy (PID sur le courant batterie, 3 consignes par zone de tension).
+#
+# MISE EN ROUTE
+#   1. le composant offsrmini est téléchargé par ESPHome depuis le dépôt GitHub (voir external_components) : rien à copier ;
+#      components/offsr d'un autre routeur n'est pas touché
+#      La maxi n'a pas de jumper : son diviseur est fixé à 48 V (R1 20 k, R2 1 k). Pour une batterie 24 V, voir maxi/README.md.
+#   2. renseigner wifi_ssid / wifi_password plus bas (en clair : ne pas publier ce fichier rempli)
+#   3. premier flash par USB, banc d'essai : ampoule ou radiateur, JAMAIS la batterie réelle d'abord
+#   4. calibrer (voir plus bas), puis seulement activer `Routeur activation`
+#
+# CALIBRATION (valeurs de départ = estimations, pas des mesures)
+#   - Tension : comparer `Tension batterie locale` à un multimètre ; nouvelle correction = correction x V_multimètre / V_affichée.
+#   - Zéro pince : câble batterie hors charge (courant nul vraiment), régler `Pince zéro` pour lire 0.00 A.
+#   - Gain pince : avec une charge connue (pince multimètre en série), nouveau gain = gain x I_réelle / I_affichée.
+#   - Sens : si la batterie CHARGE et que `Courant batterie` est négatif, activer `Pince sens inversé`.
+#     offsr suppose courant > 0 = batterie en charge.
+#   - Ces réglages sont mémorisés en flash ; changer les substitutions ci-dessous n'écrase PAS une valeur déjà
+#     mémorisée (effacer la flash ou modifier la valeur dans l'interface).
+#
+# DEUX SORTIES
+#   - Le sélecteur « Sorties : mode » choisit : Sortie 1 seule (défaut) / Auto / Sortie 2 seule.
+#   - En Auto, la sortie 1 est utilisée jusqu'à `Sortie 2 : température de bascule` (DS18B20, 47 °C par défaut, comme le firmware de Seby), puis la
+#     sortie 2 jusqu'à ce que la température retombe sous `Sortie 1 : température de retour` (45 °C par défaut).
+#     Même logique que le firmware de Seby (sans la bascule par le PZEM). La régulation (un seul PID) est commune.
+#
+# SÉCURITÉ INTÉGRÉE
+#   - Si la source de mesure choisie est perdue (BLE coupé, HA absent, diviseur débranché), la tension utilisée
+#     passe à 0 V : offsr force alors la sortie à 0 (tension < seuil de démarrage). Un `timeout` seul ne suffit pas :
+#     offsr ne se déclenche que sur un nouveau courant et resterait figé sur la dernière sortie.
+#   - Coupure si la sonde DS18B20 dépasse `Température max`.
+#   - `Routeur activation` est OFF par défaut après un premier flash.
+##############################################################################
+
+substitutions:
+  # ---- identité ----
+  name: "la-maxi"
+  friendly_name: "La Maxi"
+  time_timezone: "Europe/Paris"
+
+  # ---- réseau (en clair, pas de !secret) ----
+  wifi_ssid: "A_REMPLIR"
+  wifi_password: "A_REMPLIR"
+
+  # ---- broches du PCB maxi v1.1c (identiques au firmware Seby) ----
+  pin_triac: "GPIO27"      # sortie 1
+  pin_triac2: "GPIO13"     # sortie 2 (net TRIAC2 du PCB)
+  pin_relay: "GPIO19"      # relais statique (net IO19)
+  pin_zero_cross: "GPIO33"
+  pin_hall: "GPIO32"       # signal pince Hall
+  pin_hall_ref: "GPIO34"   # référence 2,5 V de la pince
+  pin_vbat: "GPIO36"       # diviseur tension batterie
+  pin_ds18b20: "GPIO23"
+  pin_sda: "GPIO21"
+  pin_scl: "GPIO22"
+  oled_model: "SSD1306 128x64"   # à vérifier selon l'écran monté ("SSD1306 64x48" pour un 0,66")
+  pin_pzem_tx: "GPIO17"    # PZEM-004T (optionnel, voir plus bas)
+  pin_pzem_rx: "GPIO18"
+
+  # ---- composant offsrmini : téléchargé par ESPHome depuis le dépôt GitHub (une seule source de vérité) ----
+  # Branche ou étiquette du dépôt patmtp35/Routeur-OFFGRID-La-Mini-V1.6. "main" = dernière version publiée.
+  # (ESPHome n'accepte pas un identifiant de commit abrégé : utiliser une branche ou une étiquette.)
+  offsrmini_ref: "main"
+
+  # ---- tension de la batterie ----
+  # Diviseur FIXE de la maxi v1.1c (lu dans le PCB) : R1 = 20 k (borne batterie vers GPIO36), R2 = 1 k (GPIO36 vers GND).
+  # Rapport 21 : l'ADC (limité à ~3,1 V) mesure jusqu'à ~65 V. C'est un diviseur pour batterie 48 V.
+  # Batterie 24 V : remplacer physiquement R2 par 2,2 k, puis mettre vbat_r_low_k "2.2" et battery_voltage "24" ici.
+  battery_voltage: "48"      # seuils de départ d'offsr (composant offsrmini) : 48 -> 53,0 / 55,6 / 55,8 V (valeurs d'origine de Seby)
+  vbat_r_high_k: "20.0"
+  vbat_r_low_k: "1.0"
+
+  # ---- mesure autonome : valeurs de départ des réglages mémorisés ----
+  vbat_corr_default: "1.0"       # facteur de correction de la tension, à calibrer au multimètre
+  # Pince HSTS016L 20 A : 2,5 V ± 0,625 V pour ± 20 A -> 20 / 0,625 = 32 A par volt (valeur constructeur, à affiner).
+  # Plage ADC utile ~ -19 A / +19 A : au-delà, l'ADC sature (~3,1 V) et la mesure est fausse sans erreur affichée.
+  clamp_gain_default: "32.0"     # A par volt de signal différentiel (Hall - réf)
+  clamp_zero_default: "0.0"      # A
+  temp_max_default: "80.0"       # °C, coupe `Routeur activation`
+
+  # ---- SmartShunt Victron en BLE (VictronConnect > Produit > Infos > clé de chiffrement) ----
+  smartshunt_mac: "AA:BB:CC:DD:EE:FF"
+  smartshunt_bindkey: "00000000000000000000000000000000"
+  ble_timeout: "20s"             # sans trame BLE pendant ce délai : source perdue
+
+  # ---- SmartShunt via Home Assistant (entités de ton HA ; NE PAS mettre le courant d'un MPPT) ----
+  ha_voltage_entity: "sensor.smartshunt_battery_voltage"
+  ha_current_entity: "sensor.smartshunt_battery_current"
+  ha_timeout: "60s"              # HA n'envoie que sur changement : ne pas descendre trop bas
+
+  # ---- régulation ----
+  dispatch_interval: "1s"        # cadence de calcul offsr (déclenché à chaque courant publié)
+  smooth_window: "3"             # lissage du courant (échantillons de dispatch_interval)
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  comment: "Routeur solaire off-grid - PCB maxi v1.1c, 48 V"
+
+esp32:
+  board: esp32dev   # le PCB maxi porte un module « Wemos ESP32S » (ESP32 classique)
+  framework:
+    type: esp-idf
+
+logger:
+  level: INFO
+
+wifi:
+  ssid: ${wifi_ssid}
+  password: ${wifi_password}
+  ap:
+
+captive_portal:
+
+mdns:
+
+# Native API sans chiffrement ni mot de passe : nécessaire pour l'intégration HA et le mode "SmartShunt via HA".
+# reboot_timeout: 0s -> pas de redémarrage de l'ESP quand HA est indisponible (mode autonome).
+api:
+  reboot_timeout: 0s
+
+ota:
+  - platform: esphome
+
+web_server:
+  port: 80
+  version: 3
+
+time:
+  - platform: sntp
+    id: sntp_time
+    timezone: ${time_timezone}
+
+external_components:
+  # offsrmini : copie renommée du composant offsr de Seby, adaptée 12 / 24 / 48 V (dossier components/ du dépôt, racine).
+  # Elle cohabite avec un éventuel `offsr` d'un autre routeur sans y toucher.
+  - source:
+      type: git
+      url: https://github.com/patmtp35/Routeur-OFFGRID-La-Mini-V1.6
+      ref: ${offsrmini_ref}
+    components: [offsrmini]
+    refresh: 0s               # re-télécharge à chaque compilation ; "1d" une fois la version figée
+  # Hors ligne, ou pour modifier le composant : copier components/offsrmini à côté du YAML et remplacer la source par
+  #   - source: { type: local, path: components }
+  #     components: [offsrmini]
+
+  # Lecteur BLE des annonces Victron
+  # Fork corrigé pour ESPHome >= 2026.11 (str_snprintf supprimé), épinglé sur un commit (même source que patmtp35/offsr-24-48v).
+  # Compile avec logger: level INFO ou DEBUG ; en VERBOSE il reste un format_hex_pretty() à corriger dans victron_ble.cpp.
+  - source: github://Kendzione/esphome-victron_ble@b9c6358b72320fd89d54f4d52614ec6d53fe6849
+    refresh: 0s
+
+###################################
+### Bus, afficheur, polices
+###################################
+i2c:
+  sda: ${pin_sda}
+  scl: ${pin_scl}
+  scan: true
+
+font:
+  - file: "gfonts://Roboto"
+    id: font10
+    size: 10
+
+# Écran OLED SSD1306 en I2C (GPIO21 / GPIO22) : 4 lignes de ~10 caractères, 2 pages alternées toutes les 3 s.
+# Le modèle d'écran de la maxi n'est pas défini par le PCB : adapter `oled_model` ("SSD1306 64x48" pour le shield Wemos D1 mini).
+display:
+  - platform: ssd1306_i2c
+    model: ${oled_model}
+    address: 0x3C
+    id: oled
+    update_interval: 1s
+    lambda: |-
+      const char *src = "AUTO";
+      auto idx = id(source_mode).active_index();
+      if (idx.has_value() && *idx == 1) src = "BLE";
+      if (idx.has_value() && *idx == 2) src = "HA";
+      if ((millis() / 3000) % 2 == 0) {
+        it.printf(0, 0, id(font10), "%.2f V", id(bv).state);
+        it.printf(0, 12, id(font10), "%.1f A", id(bc_smoothed).state);
+        it.printf(0, 24, id(font10), "S%d %.0f%%", id(active_out), id(offsr_output).state * 100.0f);
+        it.printf(0, 36, id(font10), "%s", id(activation).state ? "ROUTAGE ON" : "routage off");
+      } else {
+        it.printf(0, 0, id(font10), "%s %s", src, id(source_ok).state ? "OK" : "PERDUE");
+        it.printf(0, 12, id(font10), "Cible %.1f A", id(offsr_target).state);
+        it.printf(0, 24, id(font10), "T %.1f C", id(temp_ds).state);
+      }
+
+###################################
+### Sorties triac (2 gradateurs) + aiguillage
+###################################
+output:
+  # Les deux gradateurs partagent le même détecteur de zéro-croisement (GPIO33) : ESPHome le gère, il n'attache
+  # l'interruption qu'une fois par broche. Les deux blocs `zero_cross_pin` doivent être identiques.
+  - platform: ac_dimmer
+    id: dimmer1
+    gate_pin: ${pin_triac}
+    zero_cross_pin:
+      number: ${pin_zero_cross}
+      mode: INPUT_PULLUP
+    zero_cross_interrupt_type: FALLING   # comme le firmware Seby
+    method: leading pulse
+    min_power: 0.0
+    zero_means_zero: true
+
+  - platform: ac_dimmer
+    id: dimmer2
+    gate_pin: ${pin_triac2}
+    zero_cross_pin:
+      number: ${pin_zero_cross}
+      mode: INPUT_PULLUP
+    zero_cross_interrupt_type: FALLING
+    method: leading pulse
+    min_power: 0.0
+    zero_means_zero: true
+
+  # Sortie vue par offsr et par le curseur manuel : envoie le niveau vers le gradateur actif et met l'autre à 0.
+  - platform: template
+    id: dimmer
+    type: float
+    write_action:
+      - lambda: |-
+          id(last_level) = state;
+          if (id(active_out) == 2) {
+            id(dimmer1).set_level(0.0f);
+            id(dimmer2).set_level(state);
+          } else {
+            id(dimmer2).set_level(0.0f);
+            id(dimmer1).set_level(state);
+          }
+
+# Choix de la sortie active : toutes les secondes. Hystérésis entre les deux températures (bascule > retour).
+interval:
+  - interval: 1s
+    then:
+      - lambda: |-
+          int want = id(active_out);
+          auto m = id(output_mode).active_index();
+          const int mode = m.has_value() ? (int) *m : 0;    // 0 = sortie 1 seule, 1 = auto, 2 = sortie 2 seule
+          if (mode == 0) {
+            want = 1;
+          } else if (mode == 2) {
+            want = 2;
+          } else {
+            const float t = id(temp_ds).state;
+            if (!isnan(t)) {
+              if (want == 1 && t >= id(sw_temp_up).state) want = 2;
+              else if (want == 2 && t < id(sw_temp_back).state) want = 1;
+            }
+          }
+          if (want != id(active_out)) {
+            id(active_out) = want;
+            id(dimmer).set_level(id(last_level));   // ré-applique le niveau courant : l'ancienne sortie retombe à 0
+          }
+
+# Commande manuelle de la puissance (curseur 0-100 %) : pour tester le triac sur le banc.
+# A utiliser UNIQUEMENT avec `Routeur gel de la régulation` = ON (sinon deux écritures sur la même sortie).
+# En gel : offsr n'écrit plus la sortie, donc plus aucune protection tension/source ; seule la coupure
+# `Surchauffe` ramène ce curseur à 0. Remettre le curseur à 0 avant de repasser en automatique.
+fan:
+  - platform: speed
+    id: manual_power
+    name: "Puissance manuelle"
+    output: dimmer
+    speed_count: 100
+    restore_mode: ALWAYS_OFF   # jamais de sortie forcée au démarrage
+
+###################################
+### Bluetooth : SmartShunt
+###################################
+esp32_ble_tracker:
+  scan_parameters:
+    active: false   # les annonces Victron sont passives
+
+victron_ble:
+  - id: smartshunt_ble
+    mac_address: ${smartshunt_mac}
+    bindkey: ${smartshunt_bindkey}
+
+###################################
+### Aiguillage des sorties : état courant (non mémorisé : repart sur la sortie 1 après un redémarrage)
+###################################
+globals:
+  - id: active_out
+    type: int
+    initial_value: '1'
+  - id: last_level
+    type: float
+    initial_value: '0.0'
+
+###################################
+### OffSR
+###################################
+offsrmini:
+  - id: my_offsr1
+    battery_current_id: bc_smoothed
+    battery_voltage_id: bv
+    output_id: dimmer
+    battery_voltage: ${battery_voltage}   # seuils par défaut du composant (12, 24 ou 48), utilisés tant qu'aucun seuil n'est en flash
+    # power_id : mettre l'id d'un capteur de puissance (PZEM, voir plus bas) pour activer la détection de coupure thermostat
+    #            (power_id: pzem_power). Sans PZEM, cette détection est désactivée.
+
+###################################
+### PZEM-004T (optionnel, NON UTILISÉ par défaut)
+###################################
+# Décommenter ce bloc ET `power_id: pzem_power` dans `offsrmini` si un PZEM-004T v3 est monté (U18 sur le PCB).
+# RX de l'ESP = GPIO18 (sortie du PZEM par une diode Schottky), TX de l'ESP = GPIO17. 9600 bauds, 8N1.
+# uart:
+#   id: uart_pzem
+#   tx_pin: ${pin_pzem_tx}
+#   rx_pin: ${pin_pzem_rx}
+#   baud_rate: 9600
+#   stop_bits: 1
+#
+# (à ajouter dans le bloc `sensor:` existant)
+#   - platform: pzemac
+#     uart_id: uart_pzem
+#     update_interval: 1s
+#     power:
+#       id: pzem_power
+#       name: "PZEM puissance"
+#     voltage:
+#       name: "PZEM tension"
+#     current:
+#       name: "PZEM courant"
+
+###################################
+### Bus 1-Wire
+###################################
+one_wire:
+  - platform: gpio
+    pin: ${pin_ds18b20}
+
+###################################
+### Sources de mesure + réglages mémorisés
+###################################
+select:
+  - platform: template
+    id: source_mode
+    name: "Source de mesure"
+    optimistic: true
+    restore_value: true
+    options:
+      - "Autonome (pince + diviseur)"
+      - "SmartShunt BLE"
+      - "SmartShunt via HA"
+    initial_option: "Autonome (pince + diviseur)"
+    entity_category: config
+
+  # Mode des sorties. Défaut « Sortie 1 seule » : tester chaque triac séparément (ampoule) avant de passer en Auto.
+  - platform: template
+    id: output_mode
+    name: "Sorties : mode"
+    optimistic: true
+    restore_value: true
+    options:
+      - "Sortie 1 seule"
+      - "Auto (bascule par température)"
+      - "Sortie 2 seule"
+    initial_option: "Sortie 1 seule"
+    web_server: { sorting_weight: 45 }
+
+  # Multiplicateur de Kp/Ki/Kd (10 / 1 / 0.1 / 0.01), ajouté par Seby. Défaut 1 : ne change rien.
+  - platform: offsrmini
+    offsr_id: my_offsr1
+    coeff_multiplier:
+      name: "PID : multiplicateur (x)"
+      web_server: { sorting_weight: 130 }
+
+number:
+  # Bascule sortie 1 -> sortie 2 (même sonde que la protection surchauffe). Garder « retour » < « bascule ».
+  - platform: template
+    id: sw_temp_up
+    name: "Sortie 2 : température de bascule (°C)"
+    optimistic: true
+    restore_value: true
+    initial_value: 47.0
+    min_value: 10.0
+    max_value: 90.0
+    step: 0.5
+    mode: box
+    web_server: { sorting_weight: 46 }
+
+  - platform: template
+    id: sw_temp_back
+    name: "Sortie 1 : température de retour (°C)"
+    optimistic: true
+    restore_value: true
+    initial_value: 45.0
+    min_value: 10.0
+    max_value: 90.0
+    step: 0.5
+    mode: box
+    web_server: { sorting_weight: 47 }
+
+  - platform: template
+    id: cal_vbat_gain
+    name: "Tension : correction (x)"
+    optimistic: true
+    restore_value: true
+    initial_value: ${vbat_corr_default}
+    min_value: 0.5
+    max_value: 2.0
+    step: 0.001
+    mode: box
+    entity_category: config
+
+  - platform: template
+    id: cal_clamp_gain
+    name: "Pince : gain (A/V)"
+    optimistic: true
+    restore_value: true
+    initial_value: ${clamp_gain_default}
+    min_value: 1.0
+    max_value: 200.0
+    step: 0.01
+    mode: box
+    entity_category: config
+
+  - platform: template
+    id: cal_clamp_zero
+    name: "Pince : zéro (A)"
+    optimistic: true
+    restore_value: true
+    initial_value: ${clamp_zero_default}
+    min_value: -20.0
+    max_value: 20.0
+    step: 0.01
+    mode: box
+    entity_category: config
+
+  - platform: template
+    id: cal_temp_max
+    name: "Température max"
+    optimistic: true
+    restore_value: true
+    initial_value: ${temp_max_default}
+    min_value: 30.0
+    max_value: 120.0
+    step: 1.0
+    unit_of_measurement: "°C"
+    mode: box
+    entity_category: config
+
+  # Réglages offsr (consignes, seuils, PID, output_min/max) : plus bas, plateforme offsr.
+  - platform: offsrmini
+    offsr_id: my_offsr1
+    charging_setpoint:
+      name: "Consigne courant : charge (A)"
+      web_server: { sorting_weight: 100 }
+    absorbing_setpoint:
+      name: "Consigne courant : absorption (A)"
+      web_server: { sorting_weight: 110 }
+    floating_setpoint:
+      name: "Consigne courant : floating (A)"
+      web_server: { sorting_weight: 120 }
+    starting_battery_voltage:
+      name: "Tension de démarrage (V)"
+      web_server: { sorting_weight: 60 }
+    discharged_battery_voltage:
+      name: "Tension seuil déchargée (V)"
+      web_server: { sorting_weight: 70 }
+    charged_battery_voltage:
+      name: "Tension seuil chargée (V)"
+      web_server: { sorting_weight: 80 }
+    kp:
+      name: "PID Kp"
+      web_server: { sorting_weight: 140 }
+    ki:
+      name: "PID Ki"
+      web_server: { sorting_weight: 150 }
+    kd:
+      name: "PID Kd"
+      web_server: { sorting_weight: 160 }
+    output_min:
+      name: "Sortie min"
+      web_server: { sorting_weight: 180 }
+    output_max:
+      name: "Sortie max"
+      web_server: { sorting_weight: 190 }
+
+switch:
+  # Relais statique du PCB (GPIO19, SSR D3808HK). Commande manuelle seulement : la logique température / tension du firmware
+  # de Seby n'est pas reprise.
+  - platform: gpio
+    id: relay_static
+    name: "Relais statique"
+    pin: ${pin_relay}
+    restore_mode: ALWAYS_OFF
+
+  - platform: template
+    id: clamp_invert
+    name: "Pince : sens inversé"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    entity_category: config
+
+  - platform: offsrmini
+    offsr_id: my_offsr1
+    activation:
+      name: "Routeur activation"
+      id: activation
+      web_server: { sorting_weight: 10 }
+    manual_override:
+      name: "Routeur gel de la régulation"
+      web_server: { sorting_weight: 20 }
+    pid_mode:
+      name: "Routeur mode PID complet"
+      web_server: { sorting_weight: 30 }
+    reverse:
+      name: "Routeur sens inversé"
+      web_server: { sorting_weight: 40 }
+
+###################################
+### Capteurs
+###################################
+sensor:
+  # ----- mesures brutes ADC (volts calibrés eFuse, atténuation 12 dB ~ 0-3,1 V) -----
+  - platform: adc
+    id: adc_vbat
+    pin: ${pin_vbat}
+    name: "ADC tension (V)"
+    attenuation: 12db
+    samples: 16
+    update_interval: 500ms
+    internal: true
+
+  - platform: adc
+    id: adc_hall
+    pin: ${pin_hall}
+    name: "ADC pince signal (V)"
+    attenuation: 12db
+    samples: 16
+    update_interval: 200ms
+    entity_category: diagnostic
+
+  - platform: adc
+    id: adc_hall_ref
+    pin: ${pin_hall_ref}
+    name: "ADC pince référence (V)"
+    attenuation: 12db
+    samples: 16
+    update_interval: 200ms
+    entity_category: diagnostic
+
+  # ----- mesure autonome -----
+  - platform: template
+    id: vbat_local
+    name: "Tension batterie locale"
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: 500ms
+    lambda: |-
+      float v = id(adc_vbat).state;
+      if (isnan(v)) return NAN;
+      // diviseur de la carte : tension ADC x (R haute + R basse) / R basse
+      // maxi : diviseur fixe R1 / R2 (voir substitutions)
+      const float r_low = ${vbat_r_low_k};
+      return v * ((${vbat_r_high_k} + r_low) / r_low) * id(cal_vbat_gain).state;
+    filters:
+      - sliding_window_moving_average:
+          window_size: 8
+          send_every: 2
+
+  - platform: template
+    id: ibat_local
+    name: "Courant batterie local"
+    unit_of_measurement: "A"
+    device_class: current
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: 200ms
+    lambda: |-
+      float s = id(adc_hall).state;
+      float r = id(adc_hall_ref).state;
+      if (isnan(s) || isnan(r)) return NAN;
+      float i = (s - r) * id(cal_clamp_gain).state - id(cal_clamp_zero).state;
+      return id(clamp_invert).state ? -i : i;
+    filters:
+      - sliding_window_moving_average:
+          window_size: 10
+          send_every: 5
+
+  # ----- SmartShunt BLE -----
+  - platform: victron_ble
+    victron_ble_id: smartshunt_ble
+    id: ble_v
+    name: "SmartShunt BLE tension"
+    type: BATTERY_VOLTAGE
+    filters:
+      - timeout: ${ble_timeout}
+
+  - platform: victron_ble
+    victron_ble_id: smartshunt_ble
+    id: ble_i
+    name: "SmartShunt BLE courant"
+    type: BATTERY_CURRENT
+    filters:
+      - timeout: ${ble_timeout}
+
+  # ----- SmartShunt via Home Assistant -----
+  - platform: homeassistant
+    id: ha_v
+    entity_id: ${ha_voltage_entity}
+    internal: true
+    filters:
+      - timeout: ${ha_timeout}
+
+  - platform: homeassistant
+    id: ha_i
+    entity_id: ${ha_current_entity}
+    internal: true
+    filters:
+      - timeout: ${ha_timeout}
+
+  # ----- aiguillage : ce que voit offsr -----
+  # Source perdue ou absurde (< 5 V) : tension publiée = 0 V -> offsr coupe la sortie.
+  - platform: template
+    id: bv
+    name: "Tension batterie (utilisée)"
+    unit_of_measurement: "V"
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: ${dispatch_interval}
+    lambda: |-
+      auto idx = id(source_mode).active_index();
+      float v = id(vbat_local).state;
+      if (idx.has_value() && *idx == 1) v = id(ble_v).state;
+      if (idx.has_value() && *idx == 2) v = id(ha_v).state;
+      if (isnan(v) || v < 5.0f) return 0.0f;
+      return v;
+
+  # Courant perdu : 0 A (sous la consigne -> offsr réduit la charge, sens sûr).
+  # Pas de publication tant que bv n'a jamais été publié (évite un calcul avec une tension NaN au démarrage).
+  - platform: template
+    id: bc_raw
+    name: "Courant batterie (utilisé)"
+    unit_of_measurement: "A"
+    device_class: current
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: ${dispatch_interval}
+    lambda: |-
+      if (!id(bv).has_state()) return {};
+      auto idx = id(source_mode).active_index();
+      float i = id(ibat_local).state;
+      if (idx.has_value() && *idx == 1) i = id(ble_i).state;
+      if (idx.has_value() && *idx == 2) i = id(ha_i).state;
+      if (isnan(i)) return 0.0f;
+      return i;
+
+  - platform: copy
+    source_id: bc_raw
+    id: bc_smoothed
+    name: "Courant batterie (lissé)"
+    filters:
+      - sliding_window_moving_average:
+          window_size: ${smooth_window}
+          send_every: 1
+
+  # ----- offsr -----
+  - platform: offsrmini
+    offsr_id: my_offsr1
+    error:
+      name: "Routeur erreur de régulation"
+    output:
+      id: offsr_output
+      name: "Routeur sortie"
+      accuracy_decimals: 3
+    target:
+      id: offsr_target
+      name: "Routeur consigne courant"
+
+  # ----- sortie active (1 ou 2) -----
+  - platform: template
+    id: active_out_sensor
+    name: "Sortie active"
+    accuracy_decimals: 0
+    update_interval: 1s
+    lambda: 'return (float) id(active_out);'
+
+  # ----- température -----
+  - platform: dallas_temp
+    id: temp_ds
+    name: "Température DS18B20"
+    index: 0
+    update_interval: 10s
+
+  - platform: wifi_signal
+    name: "Signal Wi-Fi"
+    update_interval: 30s
+    entity_category: diagnostic
+
+  - platform: uptime
+    name: "Uptime"
+    entity_category: diagnostic
+
+binary_sensor:
+  - platform: status
+    name: "Statut ESP"
+
+  - platform: template
+    id: source_ok
+    name: "Source de mesure OK"
+    lambda: |-
+      return id(bv).has_state() && id(bv).state >= 5.0f;
+
+  - platform: template
+    id: overtemp
+    name: "Surchauffe"
+    device_class: heat
+    lambda: |-
+      if (isnan(id(temp_ds).state)) return false;
+      return id(temp_ds).state > id(cal_temp_max).state;
+    on_press:
+      - switch.turn_off: activation
+      - fan.turn_off: manual_power
+
+button:
+  - platform: restart
+    name: "Redémarrer"
