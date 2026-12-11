@@ -4,6 +4,8 @@ Reprise sous [ESPHome](https://esphome.io) du matériel de « la mini » (carte 
 
 La régulation est le composant `offsr` de SeByDocKy ([myESPhome](https://github.com/SeByDocKy/myESPhome)) : PID sur le courant net de la batterie, avec une consigne différente selon la tension (charge, absorption, floating).
 
+> **Carte maxi (48 V, deux sorties triac)** : voir [maxi/](maxi/README.md) (`maxi/la-maxi.yaml`). Non testé sur une carte réelle.
+
 > L'ancien firmware Arduino de Seby (v1.6) est toujours là, avec son correctif de perte de paramètres : [patch-firmware-seby-v1.6/](patch-firmware-seby-v1.6/README.md).
 
 ## Matériel visé
@@ -26,6 +28,7 @@ Broches (identiques au firmware d'origine) : triac GPIO27, passage par zéro GPI
 | `la-mini.yaml` | Configuration ESPHome complète. Tout se règle dans les `substitutions` en haut. Pas de `!secret`. |
 | `components/offsrmini/` | Téléchargé par ESPHome depuis ce dépôt (`external_components`, branche ou étiquette réglée par `offsrmini_ref`). Copie du composant `offsr` de Seby adaptée au 12 V, au 24 V et au 48 V (option `battery_voltage`). Les modifications sont listées dans [`MODIFICATIONS.md`](components/offsrmini/MODIFICATIONS.md), le diff exact est dans `offsrmini-vs-upstream.diff`. |
 | `prepare-offsr.sh` | Recrée `components/offsrmini` à partir de la dernière version de Seby, avec les mêmes modifications. Facultatif. |
+| `maxi/` | Version pour la carte maxi (48 V fixe, deux sorties triac avec bascule par température) : `la-maxi.yaml` et son README. |
 | `docs/` | Capture de la page de l'appareil dans Home Assistant pendant le banc du 26/10/2026 (preuve de concept). |
 
 Le code de `offsrmini` est de SeByDocKy (commit `12fb7b5` de myESPhome, 25/10/2026) : le dépôt amont est sous licence MIT depuis le 28/10/2026 (texte dans `components/offsrmini/LICENSE`, à conserver avec toute copie). La logique de régulation n'est pas modifiée.
