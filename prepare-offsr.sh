@@ -65,8 +65,8 @@ for p in glob.glob(base + "*/__init__.py"):
         write(p, s.replace('DEPENDENCIES = ["offsr"]', 'DEPENDENCIES = ["offsrmini"]')); n += 1
 if n != 5: sys.exit(f"échec : DEPENDENCIES ({n} fichiers au lieu de 5)")
 
-# 2. bornes des tensions : 10-64 V (couvre 12, 24 et 48 V ; 45-60 V d'origine). Le sélecteur de tension de
-#    la-mini.yaml les resserre ensuite à la volée (api_resync.set_number_range).
+# 2. bornes des tensions : 10-64 V (couvre 12, 24 et 48 V ; 45-60 V d'origine). La tension est choisie à la
+#    compilation (battery_voltage) ; les bornes restent larges pour les trois.
 p = base + "number/__init__.py"; s = read(p)
 for name, lo, hi in (("starting", "45.0", "60.0"), ("charged", "50.0", "60.0"), ("discharged", "45.0", "60.0")):
     s = replace_once(s, f"{name}_battery_voltage_config, min_value={lo}, max_value={hi}",
