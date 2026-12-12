@@ -80,7 +80,7 @@ La maxi est livrée avec le firmware Arduino de Seby, qui a **sa propre régulat
 
 - **Relais statique** : un simple interrupteur « Relais statique » (GPIO19), toujours à OFF au démarrage. Aucune logique automatique.
 - **PZEM-004T v3 (AC, puissance du ballon)** : non utilisé par défaut. Pour l'activer :
-  1. décommenter le bloc `uart`, le capteur `pzemac` et le capteur `power_s1` dans `la-maxi.yaml` (GPIO17 en TX, GPIO18 en RX, 9600 bauds) ;
+  1. décommenter les blocs `uart` et `modbus`, le capteur `pzemac` et le capteur `power_s1` dans `la-maxi.yaml` (GPIO17 en TX, GPIO18 en RX, 9600 bauds) ;
   2. ajouter `power_id: power_s1` dans `offsrmini` : `offsr` détecte alors la coupure du thermostat (puissance sous 2 W alors que la sortie est commandée), remet la sortie à son niveau de redémarrage (réglage « output_restart ») et allume « Thermostat coupé » ;
   3. choisir le mode « Auto : température + thermostat (PZEM) ».
 
