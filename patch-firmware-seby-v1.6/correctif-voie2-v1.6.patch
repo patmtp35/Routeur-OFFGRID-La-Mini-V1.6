@@ -1,0 +1,18 @@
+--- a/src/regulation.cpp
++++ b/src/regulation.cpp
+@@ -261,6 +261,7 @@
+     {
+       choixSortie  = 1;   // on bascule sur la 2ieme sortie
+       sortieActive = 2;   // et mets à jour le numéro de la sortie active
++      tempo2       = 0;   // CORRECTIF : sans cela, un compteur de thermostat en cours (1 à 10) reste figé et le retour sur la sortie 1 est bloqué
+     }
+     // commande du gradateur2
+     if ((temperatureEauChaude < routeur.temperatureRetourSortie1) && (choixSortie == 1) && (tempo2 == 0))
+@@ -274,6 +275,7 @@
+   {
+     choixSortie    = 0;
+     sortieActive   = 1;
++    tempo2         = 0;   // CORRECTIF : compteur de thermostat remis à zéro quand les 2 sorties sont désactivées
+   }
+ #endif
+ 

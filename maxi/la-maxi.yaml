@@ -23,10 +23,11 @@
 #     mémorisée (effacer la flash ou modifier la valeur dans l'interface).
 #
 # DEUX SORTIES
-#   - Le sélecteur « Sorties : mode » choisit : Sortie 1 seule (défaut) / Auto / Sortie 2 seule.
+#   - Le sélecteur « Sorties : mode » choisit : Sortie 1 seule (défaut) / Auto : température / Auto : température +
+#     thermostat (PZEM, à brancher : voir plus bas) / Sortie 2 seule.
 #   - En Auto, la sortie 1 est utilisée jusqu'à `Sortie 2 : température de bascule` (DS18B20, 47 °C par défaut, comme le firmware de Seby), puis la
 #     sortie 2 jusqu'à ce que la température retombe sous `Sortie 1 : température de retour` (45 °C par défaut).
-#     Même logique que le firmware de Seby (sans la bascule par le PZEM). La régulation (un seul PID) est commune.
+#     Le mode « thermostat » ajoute la bascule quand le thermostat du ballon coupe (PZEM). La régulation (un seul PID) est commune.
 #
 # SÉCURITÉ INTÉGRÉE
 #   - Si la source de mesure choisie est perdue (BLE coupé, HA absent, diviseur débranché), la tension utilisée
@@ -234,27 +235,50 @@ output:
             id(dimmer1).set_level(state);
           }
 
-# Choix de la sortie active : toutes les secondes. Hystérésis entre les deux températures (bascule > retour).
+# Choix de la sortie active : toutes les secondes.
+#   - par température : sortie 2 à partir de « bascule », retour à la sortie 1 sous « retour » (hystérésis) ;
+#   - par thermostat (mode 2, PZEM monté) : si offsr détecte la coupure du thermostat du ballon pendant 3 s de suite
+#     (puissance PZEM quasi nulle alors que la sortie est commandée), bascule sur la sortie 2, puis nouvel essai sur la
+#     sortie 1 après 40 s. Même principe que le firmware de Seby ; les délais ne sont pas identiques.
 interval:
   - interval: 1s
     then:
       - lambda: |-
+          if (id(since_switch) < 1000) id(since_switch) += 1;
           int want = id(active_out);
           auto m = id(output_mode).active_index();
-          const int mode = m.has_value() ? (int) *m : 0;    // 0 = sortie 1 seule, 1 = auto, 2 = sortie 2 seule
+          const int mode = m.has_value() ? (int) *m : 0;    // 0 = sortie 1 seule, 1 = auto température, 2 = auto température + thermostat, 3 = sortie 2 seule
           if (mode == 0) {
             want = 1;
-          } else if (mode == 2) {
+            id(therm_origin) = false;
+            id(therm_count) = 0;
+          } else if (mode == 3) {
             want = 2;
+            id(therm_origin) = false;
+            id(therm_count) = 0;
           } else {
             const float t = id(temp_ds).state;
-            if (!isnan(t)) {
-              if (want == 1 && t >= id(sw_temp_up).state) want = 2;
-              else if (want == 2 && t < id(sw_temp_back).state) want = 1;
+            if (id(active_out) == 1) {
+              if (!isnan(t) && t >= id(sw_temp_up).state) want = 2;
+              if (mode == 2) {
+                if (id(thermostat_cut).state) id(therm_count) += 1; else id(therm_count) = 0;
+                if (id(therm_count) >= 3) { want = 2; id(therm_origin) = true; }
+              }
+            } else {
+              if (id(therm_origin)) {
+                id(out2_since) += 1;
+                if (id(out2_since) >= 40) want = 1;
+              } else if (isnan(t) || t < id(sw_temp_back).state) {
+                want = 1;   // température sous le seuil de retour, ou sonde HS : on revient à la sortie 1
+              }
             }
           }
           if (want != id(active_out)) {
             id(active_out) = want;
+            id(therm_count) = 0;
+            id(out2_since) = 0;
+            id(since_switch) = 0;
+            if (want == 1) id(therm_origin) = false;
             id(dimmer).set_level(id(last_level));   // ré-applique le niveau courant : l'ancienne sortie retombe à 0
           }
 
@@ -292,6 +316,20 @@ globals:
   - id: last_level
     type: float
     initial_value: '0.0'
+  # bascule par thermostat : secondes consécutives de coupure détectée, secondes passées sur la sortie 2, origine de la bascule
+  - id: therm_count
+    type: int
+    initial_value: '0'
+  - id: out2_since
+    type: int
+    initial_value: '0'
+  - id: therm_origin
+    type: bool
+    initial_value: 'false'
+  # secondes depuis le dernier changement de sortie (sert à ignorer la mesure PZEM juste après un changement)
+  - id: since_switch
+    type: int
+    initial_value: '1000'
 
 ###################################
 ### OffSR
@@ -302,13 +340,16 @@ offsrmini:
     battery_voltage_id: bv
     output_id: dimmer
     battery_voltage: ${battery_voltage}   # seuils par défaut du composant (12, 24 ou 48), utilisés tant qu'aucun seuil n'est en flash
-    # power_id : mettre l'id d'un capteur de puissance (PZEM, voir plus bas) pour activer la détection de coupure thermostat
-    #            (power_id: pzem_power). Sans PZEM, cette détection est désactivée.
+    # power_id : mettre l'id du capteur de puissance du PZEM (power_id: power_s1, voir le bloc PZEM plus bas) pour activer la
+    #            détection de coupure thermostat. Sans PZEM, cette détection est désactivée.
 
 ###################################
 ### PZEM-004T (optionnel, NON UTILISÉ par défaut)
 ###################################
-# Décommenter ce bloc ET `power_id: pzem_power` dans `offsrmini` si un PZEM-004T v3 est monté (U18 sur le PCB).
+# Décommenter ce bloc ET `power_id: power_s1` dans `offsrmini` si un PZEM-004T v3 est monté (U18 sur le PCB).
+# Montage de Seby : le tore du PZEM est sur la sortie 1 (phase de la sortie 1). Il ne mesure donc rien quand la sortie 2 travaille :
+# le capteur `power_s1` renvoie alors NaN (pas de mesure), pour qu'offsr ne croie pas à une coupure du thermostat. Même chose pendant
+# les 5 s qui suivent un changement de sortie, le temps que la mesure se mette à jour.
 # RX de l'ESP = GPIO18 (sortie du PZEM par une diode Schottky), TX de l'ESP = GPIO17. 9600 bauds, 8N1.
 # uart:
 #   id: uart_pzem
@@ -328,6 +369,14 @@ offsrmini:
 #       name: "PZEM tension"
 #     current:
 #       name: "PZEM courant"
+#
+#   - platform: template
+#     id: power_s1
+#     name: "PZEM puissance sortie 1 (pour offsr)"
+#     update_interval: 1s
+#     lambda: |-
+#       if (id(active_out) != 1 || id(since_switch) < 5) return NAN;
+#       return id(pzem_power).state;
 
 ###################################
 ### Bus 1-Wire
@@ -360,7 +409,8 @@ select:
     restore_value: true
     options:
       - "Sortie 1 seule"
-      - "Auto (bascule par température)"
+      - "Auto : température"
+      - "Auto : température + thermostat (PZEM)"
       - "Sortie 2 seule"
     initial_option: "Sortie 1 seule"
     web_server: { sorting_weight: 45 }
@@ -704,6 +754,13 @@ sensor:
     entity_category: diagnostic
 
 binary_sensor:
+  # Coupure du thermostat du ballon détectée par offsr (nécessite le PZEM : `power_id`). Toujours OFF sans PZEM.
+  - platform: offsrmini
+    offsr_id: my_offsr1
+    thermostat_cut:
+      id: thermostat_cut
+      name: "Thermostat coupé"
+
   - platform: status
     name: "Statut ESP"
 

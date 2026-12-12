@@ -48,12 +48,13 @@ Si tu laisses R2 à 1 kΩ en 24 V, la tension lue reste juste (le gain est calcu
 
 ## Deux sorties
 
-Le sélecteur **« Sorties : mode »** a trois positions :
+Le sélecteur **« Sorties : mode »** a quatre positions :
 
 | Mode | Effet |
 |---|---|
 | Sortie 1 seule (défaut) | Tout passe par le triac 1 (GPIO27). Position pour tester le triac 1 seul. |
-| Auto (bascule par température) | Sortie 1 jusqu'à **« Sortie 2 : température de bascule »** (47 °C par défaut), puis sortie 2 jusqu'à ce que la température retombe sous **« Sortie 1 : température de retour »** (45 °C par défaut). Même logique que le firmware de Seby. |
+| Auto : température | Sortie 1 jusqu'à **« Sortie 2 : température de bascule »** (47 °C par défaut), puis sortie 2 jusqu'à ce que la température retombe sous **« Sortie 1 : température de retour »** (45 °C par défaut). Même logique que le firmware de Seby. |
+| Auto : température + thermostat (PZEM) | Comme ci-dessus, **et** bascule sur la sortie 2 quand le thermostat du ballon coupe (voir plus bas). Demande le PZEM. |
 | Sortie 2 seule | Tout passe par le triac 2 (GPIO13). Position pour tester le triac 2 seul. |
 
 Le capteur « Sortie active » indique 1 ou 2, l'écran affiche `S1` ou `S2` devant le pourcentage de sortie. La température est celle du DS18B20 : il doit donc être placé dans le ballon (ou sur ce qui mesure le « seuil » de bascule), pas ailleurs. La même sonde sert à la coupure « Surchauffe ».
@@ -62,8 +63,8 @@ Points à connaître :
 
 - **Un seul PID.** Le niveau calculé par `offsr` (0 à 100 %) est envoyé tel quel à la sortie active ; l'autre est à 0. Si les deux charges n'ont pas la même puissance, le comportement du PID n'est pas le même sur l'une et sur l'autre (voir « PID : multiplicateur »).
 - **Garder « retour » sous « bascule »** : sinon la sortie bascule en boucle.
-- **Pas repris du firmware de Seby** : les brides de puissance par sortie, la bascule vers la sortie 2 quand le thermostat du ballon coupe (elle demande le PZEM : voir « Firmware d'origine » plus bas), et la commande automatique du relais statique par température.
-- **Au redémarrage**, la sortie active repart sur la sortie 1 (le mode choisi, lui, est mémorisé).
+- **Pas repris du firmware de Seby** : les brides de puissance par sortie et la commande automatique du relais statique par température.
+- **Au redémarrage**, la sortie active repart sur la sortie 1 (le mode choisi, lui, est mémorisé). Si la sonde de température est absente ou en panne, le routeur revient sur la sortie 1.
 - Le curseur « Puissance manuelle » (banc d'essai, avec « Routeur gel de la régulation » en ON) passe aussi par l'aiguillage : il agit sur la sortie active.
 
 ## Par rapport au firmware d'origine de Seby (v1.6, Arduino)
@@ -73,12 +74,18 @@ La maxi est livrée avec le firmware Arduino de Seby, qui a **sa propre régulat
 - **Broches** : celles du firmware (`src/src.ino`) sont identiques à celles du PCB et à celles de `la-maxi.yaml`.
 - **Valeurs par défaut de Seby** : démarrage de la régulation 54,2 V, bascule sortie 2 à 47 °C, retour sortie 1 à 45 °C, routeur inactif au démarrage. Les seuils d'`offsr` de `la-maxi.yaml` (53,0 / 55,6 / 55,8 V) sont ceux de Seby pour le 48 V ; à régler selon ta batterie (plomb, gel, LiFePO4) et son nombre d'éléments.
 - **Calibrations** (zéro et coefficient de pince, coefficient de tension) : exprimées en unités brutes de l'ADC du firmware Arduino, **non transposables**. Il faut recalibrer (« Tension : correction », zéro et gain de la pince).
-- **Bascule par le thermostat** : avec l'option `Pzem04t` et les deux sorties activées, le firmware passe sur la sortie 2 quand la puissance mesurée par le PZEM tombe sous 5 W alors que le gradateur 1 est commandé, puis revient sur la sortie 1 après un délai. En plus de la bascule par température. **`la-maxi.yaml` ne reprend que la température.** Si ton PZEM est monté et utilisé, cette bascule manque.
+- **Bascule par le thermostat** : avec l'option `Pzem04t` et les deux sorties activées, le firmware passe sur la sortie 2 quand la puissance mesurée par le PZEM tombe sous 5 W alors que le gradateur 1 est commandé, puis revient sur la sortie 1 après un délai, en plus de la bascule par température. `la-maxi.yaml` la reprend avec le mode « Auto : température + thermostat (PZEM) », mais avec ses propres délais (3 s de coupure détectée, nouvel essai sur la sortie 1 après 40 s) et le seuil de 2 W d'`offsr` au lieu de 5 W.
 
 ## Relais statique et PZEM
 
 - **Relais statique** : un simple interrupteur « Relais statique » (GPIO19), toujours à OFF au démarrage. Aucune logique automatique.
-- **PZEM-004T** : non utilisé. Un bloc commenté dans `la-maxi.yaml` (`uart` en 9600 bauds sur GPIO17/GPIO18 et `pzemac`) est prêt à être décommenté avec `power_id: pzem_power` dans `offsrmini`, ce qui active la détection de coupure thermostat de `offsr`. Non testé.
+- **PZEM-004T v3 (AC, puissance du ballon)** : non utilisé par défaut. Pour l'activer :
+  1. décommenter le bloc `uart`, le capteur `pzemac` et le capteur `power_s1` dans `la-maxi.yaml` (GPIO17 en TX, GPIO18 en RX, 9600 bauds) ;
+  2. ajouter `power_id: power_s1` dans `offsrmini` : `offsr` détecte alors la coupure du thermostat (puissance sous 2 W alors que la sortie est commandée), remet la sortie à son niveau de redémarrage (réglage « output_restart ») et allume « Thermostat coupé » ;
+  3. choisir le mode « Auto : température + thermostat (PZEM) ».
+
+  **Montage attendu : le tore du PZEM est sur la sortie 1**, comme dans le montage de Seby. Il ne mesure rien quand la sortie 2 travaille ; `power_s1` renvoie alors « pas de mesure » (NaN) pour qu'`offsr` ne prenne pas ce 0 W pour une coupure du thermostat. Même chose pendant 5 s après un changement de sortie. Si ton tore est sur une phase commune aux deux triacs, ce capteur n'est pas nécessaire. Câblage non vérifié sur une carte réelle.
+- **Ce PZEM est un PZEM AC** (charge du ballon). Il ne mesure pas la batterie et ne remplace pas le SmartShunt. La mesure de la batterie se choisit avec « Source de mesure » (pince + diviseur, SmartShunt BLE ou SmartShunt via Home Assistant).
 
 ## Installation
 
@@ -92,7 +99,7 @@ La maxi est livrée avec le firmware Arduino de Seby, qui a **sa propre régulat
 
 - Tout le fichier : compilation, démarrage, mesures de tension et de courant sur une maxi réelle.
 - Deux `ac_dimmer` sur le même détecteur de zéro-croisement. La documentation et le code d'ESPHome prévoient ce cas (une seule interruption partagée), mais pas essayé ici.
-- La bascule entre les deux sorties (seuils, absence de coupure ou d'à-coup à la bascule, comportement du PID juste après).
+- La bascule entre les deux sorties (seuils, absence de coupure ou d'à-coup à la bascule, comportement du PID juste après), par température comme par thermostat.
 - Le modèle d'écran, le PZEM, le relais statique.
 - Une batterie 24 V avec R2 changée.
 - Les seuils de tension pour une batterie LiFePO4 (valeurs 48 V d'origine de Seby).
