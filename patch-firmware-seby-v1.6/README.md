@@ -2,6 +2,8 @@
 
 > Ce dossier concerne l'**ancien firmware Arduino/PlatformIO** de SeByDocKy. La version ESPHome de la mini est à la [racine du dépôt](../README.md).
 
+> **Deuxième correctif :** `correctif-voie2-v1.6.patch` (régulation à 2 sorties qui reste bloquée sur la voie 2), décrit au [§ 8](#8-second-correctif--blocage-sur-la-voie-2). Les deux patchs sont indépendants.
+
 Correctif pour le firmware [SeByDocKy/routeur_solaire](https://github.com/SeByDocKy/routeur_solaire/tree/v1.6) (branche `v1.6`, projet Réseautonome).
 
 **Symptôme :** les réglages saisis dans l'interface web (seuil de démarrage batterie, coefficients de la pince, Wi-Fi, MQTT...) disparaissent à chaque redémarrage de l'ESP32 et reviennent aux valeurs codées en dur dans `settings.h`.
@@ -164,6 +166,22 @@ Si le test de la section 5 échoue après patch, ouvre une issue avec le log sé
 Je les ai laissés hors de ce patch pour isoler le correctif confirmé.
 
 ---
+
+## 8. Second correctif : blocage sur la voie 2
+
+**Symptôme (signalé par un utilisateur de la maxi) :** en mode 2 sorties, le routeur reste parfois sur la sortie 2 et ne revient plus sur la sortie 1 ; seul un reset le débloque.
+
+**Cause (lecture du code, `src/regulation.cpp`, `pilotage()`, options `Sortie2` + `Pzem04t`) :** le retour sur la sortie 1 par la température exige `tempo2 == 0`. `tempo2` compte les secondes où le PZEM voit moins de 5 W alors que le gradateur est commandé (thermostat du ballon qui coupe). Il n'est remis à zéro que dans le bloc qui s'exécute quand la sortie 1 est active. Si la température franchit le seuil de bascule alors que `tempo2` vaut entre 1 et 10, le routeur passe sur la sortie 2 sans toucher à `tempo2` : le compteur reste figé et la condition de retour n'est plus jamais vraie.
+
+**Correctif :** `correctif-voie2-v1.6.patch` (2 lignes ajoutées dans `src/regulation.cpp`) : `tempo2 = 0` à la bascule par température, et quand les deux sorties sont désactivées. Il s'applique comme le premier (`git apply --check correctif-voie2-v1.6.patch`, puis `git apply correctif-voie2-v1.6.patch`, à la racine du projet).
+
+**Vérifié :**
+- le patch s'applique sans conflit sur le `regulation.cpp` de la v1.6 ;
+- une simulation de `pilotage()` (thermostat qui commence à couper 5 s avant la bascule à 38 °C, puis refroidissement jusqu'à 23 °C) reste sur la sortie 2 avec le code actuel, et revient sur la sortie 1 avec le correctif.
+
+**Non vérifié :** le comportement sur une vraie carte. Le mécanisme est certain dans le code, mais rien ne prouve que ce soit la seule cause d'un blocage observé sur le terrain.
+
+**À noter :** avec un seuil de retour bas (par exemple bascule 38 °C, retour 25 °C), le retour sur la sortie 1 n'a lieu qu'après un long refroidissement : ça peut ressembler à un blocage sans en être un.
 
 ## Crédits
 
