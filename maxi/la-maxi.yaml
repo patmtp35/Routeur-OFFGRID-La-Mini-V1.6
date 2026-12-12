@@ -204,6 +204,7 @@ output:
     zero_cross_pin:
       number: ${pin_zero_cross}
       mode: INPUT_PULLUP
+      allow_other_uses: true   # broche partagée par les deux gradateurs
     zero_cross_interrupt_type: FALLING   # comme le firmware Seby
     method: leading pulse
     min_power: 0.0
@@ -215,6 +216,7 @@ output:
     zero_cross_pin:
       number: ${pin_zero_cross}
       mode: INPUT_PULLUP
+      allow_other_uses: true   # broche partagée par les deux gradateurs
     zero_cross_interrupt_type: FALLING
     method: leading pulse
     min_power: 0.0
@@ -358,9 +360,13 @@ offsrmini:
 #   baud_rate: 9600
 #   stop_bits: 1
 #
+# modbus:
+#   id: modbus_pzem
+#   uart_id: uart_pzem
+#
 # (à ajouter dans le bloc `sensor:` existant)
 #   - platform: pzemac
-#     uart_id: uart_pzem
+#     modbus_id: modbus_pzem
 #     update_interval: 1s
 #     power:
 #       id: pzem_power
