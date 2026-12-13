@@ -27,7 +27,7 @@ Ce sont les mêmes broches que le firmware Arduino de Seby (`src/src.ino`), et l
 
 - **Tension fixe, sans jumper.** Le diviseur est 20 kΩ / 1 kΩ, rapport 21, ce qui correspond à la position 48 V de la mini. L'ADC (limité à environ 3,1 V) mesure jusqu'à environ 65 V. `battery_voltage` est à `"48"` ; les seuils de départ d'`offsr` sont ceux de Seby pour le 48 V (53,0 / 55,6 / 55,8 V), à adapter à ta batterie (une LiFePO4 qui plafonne vers 54,9 V : 53,0 / 54,5 / 54,7 V).
 - **Deux sorties.** Voir plus bas.
-- **Écran.** Le PCB ne dit pas quel écran est monté. `oled_model` vaut `"SSD1306 128x64"` ; mets `"SSD1306 64x48"` pour le petit shield de la mini.
+- **Écran.** Le PCB ne dit pas quel écran est monté. `oled_model` vaut `"SSD1306 128x64"` ; mets `"SSD1306 64x48"` pour le petit shield de la mini (0,66"). Si l'image est à l'envers, `oled_rotation: "180°"`. La page principale montre la température et la sortie active, une barre d'injection (vide = rien, pleine = pleine puissance) et la production du jour et du mois ; une page de contrôle (tension, courant, source, routage) passe 3 s sur 9. La production demande le PZEM (voir plus bas) : sans lui l'écran affiche « -- ».
 - **Carte.** `board: esp32dev` (le PCB porte un module « Wemos ESP32S », pas un D1 mini32).
 - **Retirés** par rapport à la mini : le jumper et la table 12 / 24 / 48 V, la réécriture des seuils au changement de tension (la tension est fixe).
 
@@ -83,6 +83,7 @@ La maxi est livrée avec le firmware Arduino de Seby, qui a **sa propre régulat
   1. décommenter les blocs `uart` et `modbus`, le capteur `pzemac` et le capteur `power_s1` dans `la-maxi.yaml` (GPIO17 en TX, GPIO18 en RX, 9600 bauds) ;
   2. ajouter `power_id: power_s1` dans `offsrmini` : `offsr` détecte alors la coupure du thermostat (puissance sous 2 W alors que la sortie est commandée), remet la sortie à son niveau de redémarrage (réglage « output_restart ») et allume « Thermostat coupé » ;
   3. choisir le mode « Auto : température + thermostat (PZEM) ».
+  4. pour la production du jour et du mois : décommenter aussi le bloc `energy:` du capteur `pzemac`. Elle compte l'énergie vue par le PZEM, donc celle de la sortie 1 seulement (tore sur la sortie 1) ; ce qui part sur la sortie 2 n'est pas compté.
 
   **Montage attendu : le tore du PZEM est sur la sortie 1**, comme dans le montage de Seby. Il ne mesure rien quand la sortie 2 travaille ; `power_s1` renvoie alors « pas de mesure » (NaN) pour qu'`offsr` ne prenne pas ce 0 W pour une coupure du thermostat. Même chose pendant 5 s après un changement de sortie. Si ton tore est sur une phase commune aux deux triacs, ce capteur n'est pas nécessaire. Câblage non vérifié sur une carte réelle.
 - **Ce PZEM est un PZEM AC** (charge du ballon). Il ne mesure pas la batterie et ne remplace pas le SmartShunt. La mesure de la batterie se choisit avec « Source de mesure » (pince + diviseur, SmartShunt BLE ou SmartShunt via Home Assistant).
