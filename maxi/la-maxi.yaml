@@ -59,6 +59,8 @@ substitutions:
   pin_sda: "GPIO21"
   pin_scl: "GPIO22"
   oled_model: "SSD1306 128x64"   # à vérifier selon l'écran monté ("SSD1306 64x48" pour un 0,66")
+  oled_rotation: "0°"   # "180°" si l'affichage est à l'envers
+
   pin_pzem_tx: "GPIO17"    # PZEM-004T (optionnel, voir plus bas)
   pin_pzem_rx: "GPIO18"
 
@@ -135,6 +137,17 @@ time:
   - platform: sntp
     id: sntp_time
     timezone: ${time_timezone}
+    on_time:
+      # À minuit : nouveau repère pour la production du jour ; le 1er du mois, aussi pour celle du mois (sans PZEM : rien).
+      - seconds: 0
+        minutes: 0
+        hours: 0
+        then:
+          - lambda: |-
+              const float e = id(pzem_energy_wh);
+              if (isnan(e)) return;
+              id(day_start_wh) = e;
+              if (id(sntp_time).now().day_of_month == 1) id(month_start_wh) = e;
 
 external_components:
   # offsrmini : copie renommée du composant offsr de Seby, adaptée 12 / 24 / 48 V (dossier components/ du dépôt, racine).
@@ -168,28 +181,47 @@ font:
     id: font10
     size: 10
 
-# Écran OLED SSD1306 en I2C (GPIO21 / GPIO22) : 4 lignes de ~10 caractères, 2 pages alternées toutes les 3 s.
+# Écran OLED SSD1306 en I2C (GPIO21 / GPIO22), prévu pour un petit écran (4 lignes de ~10 caractères) : 0,66" 64x48 ou plus grand.
 # Le modèle d'écran de la maxi n'est pas défini par le PCB : adapter `oled_model` ("SSD1306 64x48" pour le shield Wemos D1 mini).
+# Page principale (6 s sur 9) : température et sortie active, barre d'injection (vide = rien, pleine = pleine puissance),
+# production du jour et du mois (« -- » tant que le PZEM n'est pas activé). Page de contrôle (3 s sur 9) : mesures et état.
 display:
   - platform: ssd1306_i2c
     model: ${oled_model}
+    rotation: ${oled_rotation}
     address: 0x3C
     id: oled
     update_interval: 1s
     lambda: |-
-      const char *src = "AUTO";
-      auto idx = id(source_mode).active_index();
-      if (idx.has_value() && *idx == 1) src = "BLE";
-      if (idx.has_value() && *idx == 2) src = "HA";
-      if ((millis() / 3000) % 2 == 0) {
+      if ((millis() / 3000) % 3 != 2) {
+        const float t = id(temp_ds).state;
+        if (isnan(t)) it.printf(0, 0, id(font10), "T -- S%d", id(active_out));
+        else it.printf(0, 0, id(font10), "T%.1fC S%d", t, id(active_out));
+        float lvl = id(offsr_output).state;
+        if (isnan(lvl)) lvl = 0.0f;
+        if (lvl < 0.0f) lvl = 0.0f;
+        if (lvl > 1.0f) lvl = 1.0f;
+        it.rectangle(0, 13, it.get_width(), 10);
+        const int w = (int) ((it.get_width() - 4) * lvl);
+        if (w > 0) it.filled_rectangle(2, 15, w, 6);
+        char b[16];
+        const float pj = id(prod_jour).state;
+        const float pm = id(prod_mois).state;
+        if (isnan(pj)) snprintf(b, sizeof(b), "J --");
+        else snprintf(b, sizeof(b), "J %.2fkWh", pj);
+        it.printf(0, 24, id(font10), "%s", b);
+        if (isnan(pm)) snprintf(b, sizeof(b), "M --");
+        else snprintf(b, sizeof(b), "M %.1fkWh", pm);
+        it.printf(0, 36, id(font10), "%s", b);
+      } else {
+        const char *src = "AUTO";
+        auto idx = id(source_mode).active_index();
+        if (idx.has_value() && *idx == 1) src = "BLE";
+        if (idx.has_value() && *idx == 2) src = "HA";
         it.printf(0, 0, id(font10), "%.2f V", id(bv).state);
         it.printf(0, 12, id(font10), "%.1f A", id(bc_smoothed).state);
-        it.printf(0, 24, id(font10), "S%d %.0f%%", id(active_out), id(offsr_output).state * 100.0f);
+        it.printf(0, 24, id(font10), "%s %s", src, id(source_ok).state ? "OK" : "PERDUE");
         it.printf(0, 36, id(font10), "%s", id(activation).state ? "ROUTAGE ON" : "routage off");
-      } else {
-        it.printf(0, 0, id(font10), "%s %s", src, id(source_ok).state ? "OK" : "PERDUE");
-        it.printf(0, 12, id(font10), "Cible %.1f A", id(offsr_target).state);
-        it.printf(0, 24, id(font10), "T %.1f C", id(temp_ds).state);
       }
 
 ###################################
@@ -312,6 +344,22 @@ victron_ble:
 ### Aiguillage des sorties : état courant (non mémorisé : repart sur la sortie 1 après un redémarrage)
 ###################################
 globals:
+  # Production jour / mois (nécessite le PZEM) : énergie cumulée du PZEM en Wh (NaN tant qu'il n'est pas activé) et repères du jour et du mois.
+  - id: pzem_energy_wh
+    type: float
+    initial_value: 'NAN'
+  - id: day_start_wh
+    type: float
+    restore_value: yes
+    initial_value: '0'
+  - id: month_start_wh
+    type: float
+    restore_value: yes
+    initial_value: '0'
+  - id: energy_init
+    type: bool
+    restore_value: yes
+    initial_value: 'false'
   - id: active_out
     type: int
     initial_value: '1'
@@ -375,6 +423,11 @@ offsrmini:
 #       name: "PZEM tension"
 #     current:
 #       name: "PZEM courant"
+#     energy:                      # alimente la production du jour et du mois de l'écran
+#       name: "PZEM énergie"
+#       on_value:
+#         then:
+#           - lambda: id(pzem_energy_wh) = x;
 #
 #   - platform: template
 #     id: power_s1
@@ -742,6 +795,35 @@ sensor:
     accuracy_decimals: 0
     update_interval: 1s
     lambda: 'return (float) id(active_out);'
+
+  # Production du jour et du mois, d'après l'énergie cumulée du PZEM (voir le bloc PZEM optionnel plus haut). Sans PZEM : pas de mesure.
+  # Le compteur est conservé dans le PZEM lui-même ; seul le repère de début de jour / de mois est mémorisé par l'ESP, une fois par jour.
+  - platform: template
+    id: prod_jour
+    name: "Production du jour"
+    unit_of_measurement: "kWh"
+    device_class: energy
+    accuracy_decimals: 2
+    update_interval: 10s
+    lambda: |-
+      const float e = id(pzem_energy_wh);
+      if (isnan(e)) return NAN;
+      if (!id(energy_init)) { id(day_start_wh) = e; id(month_start_wh) = e; id(energy_init) = true; }
+      if (e < id(day_start_wh)) id(day_start_wh) = e;
+      return (e - id(day_start_wh)) / 1000.0f;
+
+  - platform: template
+    id: prod_mois
+    name: "Production du mois"
+    unit_of_measurement: "kWh"
+    device_class: energy
+    accuracy_decimals: 1
+    update_interval: 10s
+    lambda: |-
+      const float e = id(pzem_energy_wh);
+      if (isnan(e)) return NAN;
+      if (e < id(month_start_wh)) id(month_start_wh) = e;
+      return (e - id(month_start_wh)) / 1000.0f;
 
   # ----- température -----
   - platform: dallas_temp
