@@ -2,7 +2,7 @@
 # LA MAXI sous ESPHome : routeur solaire off-grid, batterie 48 V, 2 sorties triac (bascule par température)
 # Matériel : PCB maxi v1.1c du projet SeByDocKy/routeur_solaire (ESP32, 2 triacs BTA41 + MOC3021, pince Hall DC,
 #            diviseur de tension batterie FIXE 48 V (20 k / 1 k), OLED SSD1306, DS18B20, relais statique, PZEM-004T en option).
-#            Dérivé de ../la-mini.yaml ; lire maxi/README.md avant de flasher. NON TESTÉ sur une carte maxi.
+#            Dérivé de ../la-mini.yaml ; lire maxi/README.md avant de flasher. Premier essai réussi sur une maxi (13/12/2026), le reste est à confirmer.
 # Régulation : composant `offsr` de SeByDocKy (PID sur le courant batterie, 3 consignes par zone de tension).
 #
 # MISE EN ROUTE

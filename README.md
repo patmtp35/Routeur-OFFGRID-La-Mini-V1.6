@@ -4,7 +4,7 @@ Reprise sous [ESPHome](https://esphome.io) du matériel de « la mini » (carte 
 
 La régulation est le composant `offsr` de SeByDocKy ([myESPhome](https://github.com/SeByDocKy/myESPhome)) : PID sur le courant net de la batterie, avec une consigne différente selon la tension (charge, absorption, floating).
 
-> **Carte maxi (48 V, deux sorties triac)** : voir [maxi/](maxi/README.md) (`maxi/la-maxi.yaml`). Non testé sur une carte réelle.
+> **Carte maxi (48 V, deux sorties triac)** : voir [maxi/](maxi/README.md) (`maxi/la-maxi.yaml`). Premier essai réussi sur une carte réelle le 13/12/2026 (routage) ; le reste est à confirmer, voir le README de `maxi/`.
 
 > L'ancien firmware Arduino de Seby (v1.6) est toujours là, avec ses deux correctifs (perte des paramètres, blocage sur la voie 2 en mode 2 sorties) : [patch-firmware-seby-v1.6/](patch-firmware-seby-v1.6/README.md).
 
