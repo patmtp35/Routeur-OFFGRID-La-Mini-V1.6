@@ -1,6 +1,6 @@
 # La Mini sous ESPHome : routeur solaire off-grid 12 V, 24 V ou 48 V
 
-Reprise sous [ESPHome](https://esphome.io) du matériel de « la mini » (carte PCB V1.0b du projet [SeByDocKy/routeur_solaire](https://github.com/SeByDocKy/routeur_solaire), Réseautonome). Le routeur détourne le surplus solaire d'un pack de batteries (12 V, 24 V ou 48 V, au choix par le jumper de la carte et la variable `battery_voltage`, à la compilation) vers une résistance (radiateur, ballon) via le triac de la carte.
+Reprise sous [ESPHome](https://esphome.io) du matériel de « la mini » (carte PCB V1.0b ; la mini et la maxi ont été développées par l'équipe du Réseautonome et sont publiées dans le dépôt [SeByDocKy/routeur_solaire](https://github.com/SeByDocKy/routeur_solaire)). Le routeur détourne le surplus solaire d'un pack de batteries (12 V, 24 V ou 48 V, au choix par le jumper de la carte et la variable `battery_voltage`, à la compilation) vers une résistance (radiateur, ballon) via le triac de la carte.
 
 La régulation est le composant `offsr` de SeByDocKy ([myESPhome](https://github.com/SeByDocKy/myESPhome)) : PID sur le courant net de la batterie, avec une consigne différente selon la tension (charge, absorption, floating).
 
@@ -172,7 +172,7 @@ Le dossier `components/offsrmini` est une copie adaptée du composant `offsr` de
 
 ## Crédits
 
-- Matériel et firmware d'origine : [SeByDocKy/routeur_solaire](https://github.com/SeByDocKy/routeur_solaire), équipe Discord Réseautonome.
+- Routeurs mini et maxi : développés par l'équipe du Réseautonome (communauté Discord), publiés dans le dépôt [SeByDocKy/routeur_solaire](https://github.com/SeByDocKy/routeur_solaire). Le code du firmware d'origine est de SeByDocKy.
 - Composant `offsr` : [SeByDocKy/myESPhome](https://github.com/SeByDocKy/myESPhome).
 - Lecture BLE Victron : [Fabian-Schmidt/esphome-victron_ble](https://github.com/Fabian-Schmidt/esphome-victron_ble), en utilisant le fork corrigé pour ESPHome 2026.11 [Kendzione/esphome-victron_ble](https://github.com/Kendzione/esphome-victron_ble) épinglé sur le commit `b9c6358`.
 - Configuration et documentation préparées avec l'aide de Claude (Anthropic).
