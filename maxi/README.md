@@ -78,6 +78,20 @@ La maxi est livrée avec le firmware Arduino de Seby, qui a **sa propre régulat
 - **Calibrations** (zéro et coefficient de pince, coefficient de tension) : exprimées en unités brutes de l'ADC du firmware Arduino, **non transposables**. Il faut recalibrer (« Tension : correction », zéro et gain de la pince).
 - **Bascule par le thermostat** : avec l'option `Pzem04t` et les deux sorties activées, le firmware passe sur la sortie 2 quand la puissance mesurée par le PZEM tombe sous 5 W alors que le gradateur 1 est commandé, puis revient sur la sortie 1 après un délai, en plus de la bascule par température. `la-maxi.yaml` la reprend avec le mode « Auto : température + thermostat (PZEM) », mais avec ses propres délais (3 s de coupure détectée, nouvel essai sur la sortie 1 après 40 s) et le seuil de 2 W d'`offsr` au lieu de 5 W.
 
+## Marche forcée programmée
+
+Un plancher de puissance pendant une plage horaire par jour, pour compléter l'apport en hiver. **Elle prend l'énergie dans la batterie** : ce n'est pas un surplus.
+
+| Réglage | Rôle |
+|---|---|
+| Marche forcée : activée | Interrupteur général. Éteint par défaut, mémorisé après un redémarrage. |
+| Marche forcée : début (h) / fin (h) | En heures décimales (6,5 = 6 h 30), par pas de 15 min. Une fin avant le début = plage qui passe minuit. Début = fin : jamais. |
+| Marche forcée : puissance (%) | Niveau minimal envoyé au triac. Si `offsr` demande plus, c'est lui qui gagne. |
+| Marche forcée : sortie | « Aiguillage actuel » (ne change pas le choix des sorties), « Sortie 1 » ou « Sortie 2 ». |
+| Marche forcée : tension mini (V) | 52 V par défaut. Sous cette tension la marche forcée s'arrête ; elle ne reprend qu'à +0,5 V. |
+
+Elle s'arrête aussi à la surchauffe, si « Routeur activation » est éteint, et tant que l'heure n'est pas synchronisée (pas de marche forcée à une heure fausse). Le capteur « Marche forcée en cours » indique l'état. Les 52 V par défaut visent une LiFePO4 16S : à régler selon ta batterie. Non éprouvée sur une carte réelle.
+
 ## Relais statique et PZEM
 
 - **Relais statique** : un simple interrupteur « Relais statique » (GPIO19), toujours à OFF au démarrage. Aucune logique automatique.

@@ -264,13 +264,19 @@ output:
     type: float
     write_action:
       - lambda: |-
-          id(last_level) = state;
+          id(last_level) = state;   // niveau demandé par offsr (ou par le curseur manuel)
+          // marche forcée : plancher de puissance, offsr garde la main s'il demande plus
+          float level = state;
+          if (id(forced_on)) {
+            const float fl = id(forced_power).state / 100.0f;
+            if (fl > level) level = fl;
+          }
           if (id(active_out) == 2) {
             id(dimmer1).set_level(0.0f);
-            id(dimmer2).set_level(state);
+            id(dimmer2).set_level(level);
           } else {
             id(dimmer2).set_level(0.0f);
-            id(dimmer1).set_level(state);
+            id(dimmer1).set_level(level);
           }
 
 # Choix de la sortie active : toutes les secondes.
@@ -283,6 +289,27 @@ interval:
     then:
       - lambda: |-
           if (id(since_switch) < 1000) id(since_switch) += 1;
+
+          // ---- marche forcée programmée ----
+          // Active si : interrupteur ON, heure synchronisée, dans la plage, routeur activé, pas de surchauffe,
+          // et tension batterie >= tension mini (+ 0,5 V pour l'entrée : évite de battre autour du seuil).
+          const bool forced_was = id(forced_on);
+          bool forced_now = false;
+          const auto tnow = id(sntp_time).now();
+          if (id(forced_enable).state && tnow.is_valid() && id(activation).state && !id(overtemp).state) {
+            const float h = tnow.hour + tnow.minute / 60.0f;
+            const float a = id(forced_start).state;
+            const float b = id(forced_end).state;
+            bool in_window = false;
+            if (a < b) in_window = (h >= a && h < b);
+            else if (a > b) in_window = (h >= a || h < b);     // plage qui passe minuit
+            const float v = id(bv).has_state() ? id(bv).state : 0.0f;
+            const float vmin = id(forced_vmin).state;
+            const bool v_ok = forced_was ? (v >= vmin) : (v >= vmin + 0.5f);
+            forced_now = in_window && v_ok;
+          }
+          id(forced_on) = forced_now;
+
           int want = id(active_out);
           auto m = id(output_mode).active_index();
           const int mode = m.has_value() ? (int) *m : 0;    // 0 = sortie 1 seule, 1 = auto température, 2 = auto température + thermostat, 3 = sortie 2 seule
@@ -311,6 +338,12 @@ interval:
               }
             }
           }
+          // marche forcée : sortie imposée si elle n'est pas « Aiguillage actuel »
+          if (forced_now) {
+            const auto fo = id(forced_out).active_index();
+            if (fo.has_value() && *fo == 1) want = 1;
+            if (fo.has_value() && *fo == 2) want = 2;
+          }
           if (want != id(active_out)) {
             id(active_out) = want;
             id(therm_count) = 0;
@@ -319,6 +352,8 @@ interval:
             if (want == 1) id(therm_origin) = false;
             id(dimmer).set_level(id(last_level));   // ré-applique le niveau courant : l'ancienne sortie retombe à 0
           }
+          // début ou fin de la marche forcée : ré-applique le niveau pour que le plancher s'applique (ou se retire) tout de suite
+          if (forced_now != forced_was) id(dimmer).set_level(id(last_level));
 
 # Commande manuelle de la puissance (curseur 0-100 %) : pour tester le triac sur le banc.
 # A utiliser UNIQUEMENT avec `Routeur gel de la régulation` = ON (sinon deux écritures sur la même sortie).
@@ -370,6 +405,10 @@ globals:
   - id: last_level
     type: float
     initial_value: '0.0'
+  # marche forcée programmée : active en ce moment (recalculé chaque seconde, jamais mémorisé)
+  - id: forced_on
+    type: bool
+    initial_value: 'false'
   # bascule par thermostat : secondes consécutives de coupure détectée, secondes passées sur la sortie 2, origine de la bascule
   - id: therm_count
     type: int
@@ -482,6 +521,19 @@ select:
     initial_option: "Sortie 1 seule"
     web_server: { sorting_weight: 45 }
 
+  # Marche forcée programmée : sortie utilisée pendant la plage (« Aiguillage actuel » = ne change pas l'aiguillage des sorties).
+  - platform: template
+    id: forced_out
+    name: "Marche forcée : sortie"
+    optimistic: true
+    restore_value: true
+    options:
+      - "Aiguillage actuel"
+      - "Sortie 1"
+      - "Sortie 2"
+    initial_option: "Aiguillage actuel"
+    web_server: { sorting_weight: 47 }
+
   # Multiplicateur de Kp/Ki/Kd (10 / 1 / 0.1 / 0.01), ajouté par Seby. Défaut 1 : ne change rien.
   - platform: offsrmini
     offsr_id: my_offsr1
@@ -551,6 +603,59 @@ number:
     mode: box
     entity_category: config
 
+  # ----- marche forcée programmée (plancher de puissance pendant une plage horaire, voir « Marche forcée : activée ») -----
+  - platform: template
+    id: forced_start
+    name: "Marche forcée : début (h)"
+    optimistic: true
+    restore_value: true
+    initial_value: '6.0'      # en heures décimales : 6.5 = 6 h 30
+    min_value: 0.0
+    max_value: 23.75
+    step: 0.25
+    unit_of_measurement: "h"
+    mode: box
+    web_server: { sorting_weight: 48 }
+
+  - platform: template
+    id: forced_end
+    name: "Marche forcée : fin (h)"
+    optimistic: true
+    restore_value: true
+    initial_value: '8.0'      # une fin avant le début = plage qui passe minuit ; début = fin = jamais
+    min_value: 0.0
+    max_value: 23.75
+    step: 0.25
+    unit_of_measurement: "h"
+    mode: box
+    web_server: { sorting_weight: 49 }
+
+  - platform: template
+    id: forced_power
+    name: "Marche forcée : puissance (%)"
+    optimistic: true
+    restore_value: true
+    initial_value: '30'
+    min_value: 0
+    max_value: 100
+    step: 1
+    unit_of_measurement: "%"
+    mode: box
+    web_server: { sorting_weight: 50 }
+
+  - platform: template
+    id: forced_vmin
+    name: "Marche forcée : tension mini (V)"
+    optimistic: true
+    restore_value: true
+    initial_value: '52.0'     # la marche forcée s'arrête sous cette tension (reprise à +0,5 V)
+    min_value: 5.0
+    max_value: 70.0
+    step: 0.1
+    unit_of_measurement: "V"
+    mode: box
+    web_server: { sorting_weight: 51 }
+
   - platform: template
     id: cal_temp_max
     name: "Température max"
@@ -614,6 +719,15 @@ switch:
     name: "Relais statique"
     pin: ${pin_relay}
     restore_mode: ALWAYS_OFF
+
+  # Marche forcée programmée : plancher de puissance pendant la plage horaire réglée. Prend l'énergie dans la batterie :
+  # elle s'arrête sous « tension mini », à la surchauffe, si le routeur est désactivé ou si l'heure n'est pas synchronisée.
+  - platform: template
+    id: forced_enable
+    name: "Marche forcée : activée"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    web_server: { sorting_weight: 46 }
 
   - platform: template
     id: clamp_invert
@@ -878,6 +992,12 @@ binary_sensor:
     name: "Source de mesure OK"
     lambda: |-
       return id(bv).has_state() && id(bv).state >= 5.0f;
+
+  - platform: template
+    id: forced_active
+    name: "Marche forcée en cours"
+    lambda: |-
+      return id(forced_on);
 
   - platform: template
     id: overtemp
