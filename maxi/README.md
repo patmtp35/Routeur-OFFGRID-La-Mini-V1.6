@@ -59,6 +59,8 @@ Le sélecteur **« Sorties : mode »** a quatre positions :
 
 Le capteur « Sortie active » indique 1 ou 2, l'écran affiche `S1` ou `S2` devant le pourcentage de sortie. La température est celle du DS18B20 : il doit donc être placé dans le ballon (ou sur ce qui mesure le « seuil » de bascule), pas ailleurs. La même sonde sert à la coupure « Surchauffe ».
 
+La sonde passe par deux filtres : une lecture ratée (bruit sur le câble, sonde clone) est ignorée et la dernière valeur est gardée ; sans lecture valable pendant 5 min, la valeur redevient vide et l'aiguillage repasse sur la sortie 1. Si la température disparaît quand même : câble court et loin des fils 230 V, ferrite à clipser près de la carte, 100 Ω en série sur la ligne data, ou rappel porté à 4,7 kΩ (1 kΩ sur le PCB). Non éprouvé sur une carte réelle.
+
 Points à connaître :
 
 - **Un seul PID.** Le niveau calculé par `offsr` (0 à 100 %) est envoyé tel quel à la sortie active ; l'autre est à 0. Si les deux charges n'ont pas la même puissance, le comportement du PID n'est pas le même sur l'une et sur l'autre (voir « PID : multiplicateur »).
@@ -86,6 +88,7 @@ La maxi est livrée avec le firmware Arduino de Seby, qui a **sa propre régulat
   4. pour la production du jour et du mois : décommenter aussi le bloc `energy:` du capteur `pzemac`. Elle compte l'énergie vue par le PZEM, donc celle de la sortie 1 seulement (tore sur la sortie 1) ; ce qui part sur la sortie 2 n'est pas compté.
 
   **Montage attendu : le tore du PZEM est sur la sortie 1**, comme dans le montage de Seby. Il ne mesure rien quand la sortie 2 travaille ; `power_s1` renvoie alors « pas de mesure » (NaN) pour qu'`offsr` ne prenne pas ce 0 W pour une coupure du thermostat. Même chose pendant 5 s après un changement de sortie. Si ton tore est sur une phase commune aux deux triacs, ce capteur n'est pas nécessaire. Câblage non vérifié sur une carte réelle.
+  **Résiduelle de quelques watts** : `offsr` considère le thermostat coupé quand la puissance passe sous 2 W (seuil fixe dans le composant). Une fuite du triac ou du réseau RC peut faire osciller la mesure autour de ce seuil. La substitution `pzem_zone_morte_w` (8 W par défaut, `0` pour la désactiver) renvoie 0 W sous ce seuil à `offsr`, qui ne voit alors plus la résiduelle. Le réglage « Sortie redémarrage thermostat » (`output_restart`, 40 % par défaut) fixe le niveau imposé pendant l'attente du thermostat. Non éprouvé sur une carte réelle.
 - **Ce PZEM est un PZEM AC** (charge du ballon). Il ne mesure pas la batterie et ne remplace pas le SmartShunt. La mesure de la batterie se choisit avec « Source de mesure » (pince + diviseur, SmartShunt BLE ou SmartShunt via Home Assistant).
 
 ## Installation

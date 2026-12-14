@@ -63,6 +63,10 @@ substitutions:
 
   pin_pzem_tx: "GPIO17"    # PZEM-004T (optionnel, voir plus bas)
   pin_pzem_rx: "GPIO18"
+  # Zone morte sur la puissance du PZEM (W) : en dessous, on renvoie 0 W à offsr. Une résiduelle de quelques watts
+  # (fuite du triac / du réseau RC) ne fait alors plus passer offsr d'un mode à l'autre autour de son seuil fixe de 2 W.
+  # Doit rester très inférieure à la puissance du ballon. 0 = désactivée.
+  pzem_zone_morte_w: "8.0"
 
   # ---- composant offsrmini : téléchargé par ESPHome depuis le dépôt GitHub (une seule source de vérité) ----
   # Branche ou étiquette du dépôt patmtp35/Routeur-OFFGRID-La-Mini-V1.6. "main" = dernière version publiée.
@@ -435,7 +439,11 @@ offsrmini:
 #     update_interval: 1s
 #     lambda: |-
 #       if (id(active_out) != 1 || id(since_switch) < 5) return NAN;
-#       return id(pzem_power).state;
+#       const float p = id(pzem_power).state;
+#       if (isnan(p)) return NAN;
+#       // zone morte : une résiduelle de quelques watts compte pour 0 W (voir pzem_zone_morte_w)
+#       if (p < ${pzem_zone_morte_w}) return 0.0f;
+#       return p;
 
 ###################################
 ### Bus 1-Wire
@@ -592,6 +600,11 @@ number:
     output_max:
       name: "Sortie max"
       web_server: { sorting_weight: 190 }
+    # Niveau de sortie imposé quand offsr détecte la coupure du thermostat du ballon (0,40 = 40 % par défaut).
+    # Le baisser réduit la fuite du triac pendant l'attente ; nécessite le PZEM (power_id).
+    output_restart:
+      name: "Sortie redémarrage thermostat"
+      web_server: { sorting_weight: 195 }
 
 switch:
   # Relais statique du PCB (GPIO19, SSR D3808HK). Commande manuelle seulement : la logique température / tension du firmware
@@ -831,6 +844,14 @@ sensor:
     name: "Température DS18B20"
     index: 0
     update_interval: 10s
+    # Une lecture ratée (bruit sur le câble, sonde clone) donne une valeur vide : on l'ignore et on garde la dernière valeur.
+    # Si plus aucune lecture valable pendant 5 min, la valeur redevient vide (sonde réellement perdue) : l'aiguillage des sorties
+    # repasse alors sur la sortie 1 par sécurité.
+    filters:
+      - filter_out: nan
+      - timeout:
+          timeout: 5min
+          value: !lambda 'return NAN;'
 
   - platform: wifi_signal
     name: "Signal Wi-Fi"
