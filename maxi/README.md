@@ -3,7 +3,7 @@
 Adaptation de [`../la-mini.yaml`](../la-mini.yaml) à la carte **maxi** du projet [SeByDocKy/routeur_solaire](https://github.com/SeByDocKy/routeur_solaire) (PCB `routeur_wemos_Maxi_v1.1c`, fichiers dans `hardware/maxi/maxi.zip`, branche `v1.6`). La régulation est la même que sur la mini : composant `offsrmini` (PID sur le courant batterie), téléchargé depuis ce dépôt. Ce qui change : la tension est fixe à 48 V et la carte a une **deuxième sortie triac**, avec bascule automatique selon la température.
 
 > [!WARNING]
-> **Rien de ce dossier n'a été compilé ni essayé sur une carte maxi.** Le YAML a été écrit d'après le fichier PCB de la v1.1c (netlist, nomenclature) et le firmware de Seby, pas d'après une carte réelle. La révision de carte que tu possèdes peut différer. Premier flash : ampoule ou radiateur en banc d'essai, jamais la batterie réelle d'abord, et « Routeur activation » reste sur OFF jusqu'à la calibration. Les retours d'essai (compilation, mesures, bascule) sont les bienvenus dans les issues du dépôt.
+> **Premier essai réussi sur une carte maxi réelle, mais les essais continuent.** Le 13/12/2026, un utilisateur de la maxi (batterie LiFePO4 48 V) a compilé une version dérivée de ce fichier, l'a flashée sur sa carte et a réussi à router de l'énergie. Le YAML a été écrit d'après le fichier PCB de la v1.1c (netlist, nomenclature) et le firmware de Seby ; la révision de carte que tu possèdes peut différer, et une grande partie reste à confirmer (voir « Pas encore confirmé »). Premier flash : ampoule ou radiateur en banc d'essai, jamais la batterie réelle d'abord, et « Routeur activation » reste sur OFF jusqu'à la calibration. Les retours d'essai (compilation, mesures, bascule) sont les bienvenus dans les issues du dépôt.
 
 ## Matériel (lu dans le PCB v1.1c)
 
@@ -96,12 +96,14 @@ La maxi est livrée avec le firmware Arduino de Seby, qui a **sa propre régulat
 4. Calibrer (tension, zéro et gain de la pince, sens) comme dans le [README principal](../README.md), puis seulement activer « Routeur activation ».
 5. Passer le sélecteur en « Auto » une fois les deux sorties vérifiées.
 
-## Non testé
+## Confirmé et pas encore confirmé
 
-- Tout le fichier : compilation, démarrage, mesures de tension et de courant sur une maxi réelle.
-- Deux `ac_dimmer` sur le même détecteur de zéro-croisement. La documentation et le code d'ESPHome prévoient ce cas (une seule interruption partagée), mais pas essayé ici.
+Confirmé (13/12/2026, une maxi, version dérivée de ce fichier avec les réglages de son propriétaire) : la compilation, le démarrage et le routage de l'énergie vers la charge. Les erreurs de validation trouvées au premier essai (bus `modbus` du PZEM, broche de zéro-croisement partagée) sont corrigées dans ce dépôt.
+
+Pas encore confirmé :
+- Les mesures de tension et de courant et leur calibration.
 - La bascule entre les deux sorties (seuils, absence de coupure ou d'à-coup à la bascule, comportement du PID juste après), par température comme par thermostat.
-- Le modèle d'écran, le PZEM, le relais statique.
+- Le modèle d'écran et la page d'affichage (température, barre d'injection, production), le PZEM, le relais statique.
 - Une batterie 24 V avec R2 changée.
 - Les seuils de tension pour une batterie LiFePO4 (valeurs 48 V d'origine de Seby).
 - La révision de la carte : la v1.1c a été lue, pas forcément celle qui sera utilisée.
