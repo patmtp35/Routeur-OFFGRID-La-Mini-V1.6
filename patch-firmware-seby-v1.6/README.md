@@ -185,5 +185,5 @@ Je les ai laissés hors de ce patch pour isoler le correctif confirmé.
 
 ## Crédits
 
-- Firmware d'origine : [SeByDocKy/routeur_solaire](https://github.com/SeByDocKy/routeur_solaire), équipe Discord Réseautonome.
+- Routeurs mini et maxi : développés par l'équipe du Réseautonome (communauté Discord), publiés dans [SeByDocKy/routeur_solaire](https://github.com/SeByDocKy/routeur_solaire). Le code du firmware d'origine est de SeByDocKy.
 - Analyse et correctif préparés avec l'aide de Claude (Anthropic).

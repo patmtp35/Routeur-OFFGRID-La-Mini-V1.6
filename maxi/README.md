@@ -1,6 +1,6 @@
 # La Maxi sous ESPHome : routeur solaire off-grid 48 V, deux sorties triac
 
-Adaptation de [`../la-mini.yaml`](../la-mini.yaml) à la carte **maxi** du projet [SeByDocKy/routeur_solaire](https://github.com/SeByDocKy/routeur_solaire) (PCB `routeur_wemos_Maxi_v1.1c`, fichiers dans `hardware/maxi/maxi.zip`, branche `v1.6`). La régulation est la même que sur la mini : composant `offsrmini` (PID sur le courant batterie), téléchargé depuis ce dépôt. Ce qui change : la tension est fixe à 48 V et la carte a une **deuxième sortie triac**, avec bascule automatique selon la température.
+Adaptation de [`../la-mini.yaml`](../la-mini.yaml) à la carte **maxi**, un routeur développé par l'équipe du Réseautonome et publié dans le dépôt [SeByDocKy/routeur_solaire](https://github.com/SeByDocKy/routeur_solaire) (PCB `routeur_wemos_Maxi_v1.1c`, fichiers dans `hardware/maxi/maxi.zip`, branche `v1.6`). La régulation est la même que sur la mini : composant `offsrmini` (PID sur le courant batterie), téléchargé depuis ce dépôt. Ce qui change : la tension est fixe à 48 V et la carte a une **deuxième sortie triac**, avec bascule automatique selon la température.
 
 > [!WARNING]
 > **Premier essai réussi sur une carte maxi réelle, mais les essais continuent.** Le 13/12/2026, un utilisateur de la maxi (batterie LiFePO4 48 V) a compilé une version dérivée de ce fichier, l'a flashée sur sa carte et a réussi à router de l'énergie. Le YAML a été écrit d'après le fichier PCB de la v1.1c (netlist, nomenclature) et le firmware de Seby ; la révision de carte que tu possèdes peut différer, et une grande partie reste à confirmer (voir « Pas encore confirmé »). Premier flash : ampoule ou radiateur en banc d'essai, jamais la batterie réelle d'abord, et « Routeur activation » reste sur OFF jusqu'à la calibration. Les retours d'essai (compilation, mesures, bascule) sont les bienvenus dans les issues du dépôt.
@@ -110,5 +110,5 @@ Pas encore confirmé :
 
 ## Sources
 
-- Matériel : `hardware/maxi/maxi.zip` (PCB et nomenclature v1.1c) et firmware `src/settings.h`, `src/src.ino`, `src/regulation.cpp` de [SeByDocKy/routeur_solaire](https://github.com/SeByDocKy/routeur_solaire), branche `v1.6`.
+- Matériel (équipe du Réseautonome) : `hardware/maxi/maxi.zip` (PCB et nomenclature v1.1c) et firmware `src/settings.h`, `src/src.ino`, `src/regulation.cpp` (code de SeByDocKy) du dépôt [SeByDocKy/routeur_solaire](https://github.com/SeByDocKy/routeur_solaire), branche `v1.6`.
 - Composant `offsrmini` : voir le [README principal](../README.md).
