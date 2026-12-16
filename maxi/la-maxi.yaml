@@ -59,10 +59,15 @@ substitutions:
   pin_sda: "GPIO21"
   pin_scl: "GPIO22"
   oled_model: "SSD1306 128x64"   # à vérifier selon l'écran monté ("SSD1306 64x48" pour un 0,66")
+  oled_small: "false"            # "true" avec un petit écran 64x48 : 4 pages en grands caractères (voir plus bas)
   oled_rotation: "0°"   # "180°" si l'affichage est à l'envers
 
   pin_pzem_tx: "GPIO17"    # PZEM-004T (optionnel, voir plus bas)
   pin_pzem_rx: "GPIO18"
+  # Zone morte sur la puissance du PZEM (W) : en dessous, on renvoie 0 W à offsr. Une résiduelle de quelques watts
+  # (fuite du triac / du réseau RC) ne fait alors plus passer offsr d'un mode à l'autre autour de son seuil fixe de 2 W.
+  # Doit rester très inférieure à la puissance du ballon. 0 = désactivée.
+  pzem_zone_morte_w: "8.0"
 
   # ---- composant offsrmini : téléchargé par ESPHome depuis le dépôt GitHub (une seule source de vérité) ----
   # Branche ou étiquette du dépôt patmtp35/Routeur-OFFGRID-La-Mini-V1.6. "main" = dernière version publiée.
@@ -137,17 +142,6 @@ time:
   - platform: sntp
     id: sntp_time
     timezone: ${time_timezone}
-    on_time:
-      # À minuit : nouveau repère pour la production du jour ; le 1er du mois, aussi pour celle du mois (sans PZEM : rien).
-      - seconds: 0
-        minutes: 0
-        hours: 0
-        then:
-          - lambda: |-
-              const float e = id(pzem_energy_wh);
-              if (isnan(e)) return;
-              id(day_start_wh) = e;
-              if (id(sntp_time).now().day_of_month == 1) id(month_start_wh) = e;
 
 external_components:
   # offsrmini : copie renommée du composant offsr de Seby, adaptée 12 / 24 / 48 V (dossier components/ du dépôt, racine).
@@ -180,11 +174,16 @@ font:
   - file: "gfonts://Roboto"
     id: font10
     size: 10
+  - file: "gfonts://Roboto"
+    id: font16
+    size: 16     # utilisée seulement avec oled_small: "true"
 
 # Écran OLED SSD1306 en I2C (GPIO21 / GPIO22), prévu pour un petit écran (4 lignes de ~10 caractères) : 0,66" 64x48 ou plus grand.
 # Le modèle d'écran de la maxi n'est pas défini par le PCB : adapter `oled_model` ("SSD1306 64x48" pour le shield Wemos D1 mini).
 # Page principale (6 s sur 9) : température et sortie active, barre d'injection (vide = rien, pleine = pleine puissance),
 # production du jour et du mois (« -- » tant que le PZEM n'est pas activé). Page de contrôle (3 s sur 9) : mesures et état.
+# Avec `oled_small: "true"` (petit écran 64x48), affichage en 4 pages de 4 s, chiffres en grand :
+#   1 température + sortie active + barre de puissance / 2 production du jour / 3 production du mois / 4 tension et courant batterie.
 display:
   - platform: ssd1306_i2c
     model: ${oled_model}
@@ -193,6 +192,61 @@ display:
     id: oled
     update_interval: 1s
     lambda: |-
+      if (${oled_small}) {
+        // petit écran : une page à la fois, 4 s chacune (ASCII seulement : pas de « ° » ni d'accents)
+        const int page = (millis() / 4000) % 4;
+        char b[16];
+        switch (page) {
+          case 0: {
+            const float t = id(temp_ds).state;
+            it.printf(0, 0, id(font10), "TEMP  S%d", id(active_out));
+            if (isnan(t)) snprintf(b, sizeof(b), "--.-C");
+            else snprintf(b, sizeof(b), "%.1fC", t);
+            it.printf(0, 12, id(font16), "%s", b);
+            float lvl = id(offsr_output).state;
+            if (isnan(lvl)) lvl = 0.0f;
+            if (lvl < 0.0f) lvl = 0.0f;
+            // marche forcée : la barre montre le niveau réellement envoyé (plancher compris)
+            if (id(forced_on)) { const float fl = id(forced_power).state / 100.0f; if (fl > lvl) lvl = fl; }
+            if (lvl > 1.0f) lvl = 1.0f;
+            it.rectangle(0, 34, it.get_width(), 10);
+            const int w = (int) ((it.get_width() - 4) * lvl);
+            if (w > 0) it.filled_rectangle(2, 36, w, 6);
+            break;
+          }
+          case 1: {
+            const float pj = id(prod_jour).state;
+            it.printf(0, 0, id(font10), "PROD JOUR");
+            if (isnan(pj)) snprintf(b, sizeof(b), "--");
+            else snprintf(b, sizeof(b), "%.2f", pj);
+            it.printf(0, 12, id(font16), "%s", b);
+            it.printf(0, 32, id(font10), "kWh");
+            break;
+          }
+          case 2: {
+            const float pm = id(prod_mois).state;
+            it.printf(0, 0, id(font10), "PROD MOIS");
+            if (isnan(pm)) snprintf(b, sizeof(b), "--");
+            else snprintf(b, sizeof(b), "%.1f", pm);
+            it.printf(0, 12, id(font16), "%s", b);
+            it.printf(0, 32, id(font10), "kWh");
+            break;
+          }
+          default: {
+            it.printf(0, 0, id(font10), "BATTERIE");
+            const float v = id(bv).state;
+            if (isnan(v)) snprintf(b, sizeof(b), "--.-V");
+            else snprintf(b, sizeof(b), "%.1fV", v);
+            it.printf(0, 12, id(font16), "%s", b);
+            const float a = id(bc_smoothed).state;
+            if (isnan(a)) snprintf(b, sizeof(b), "--.-A");
+            else snprintf(b, sizeof(b), "%.1fA", a);
+            it.printf(0, 32, id(font16), "%s", b);
+            break;
+          }
+        }
+        return;
+      }
       if ((millis() / 3000) % 3 != 2) {
         const float t = id(temp_ds).state;
         if (isnan(t)) it.printf(0, 0, id(font10), "T -- S%d", id(active_out));
@@ -260,13 +314,19 @@ output:
     type: float
     write_action:
       - lambda: |-
-          id(last_level) = state;
+          id(last_level) = state;   // niveau demandé par offsr (ou par le curseur manuel)
+          // marche forcée : plancher de puissance, offsr garde la main s'il demande plus
+          float level = state;
+          if (id(forced_on)) {
+            const float fl = id(forced_power).state / 100.0f;
+            if (fl > level) level = fl;
+          }
           if (id(active_out) == 2) {
             id(dimmer1).set_level(0.0f);
-            id(dimmer2).set_level(state);
+            id(dimmer2).set_level(level);
           } else {
             id(dimmer2).set_level(0.0f);
-            id(dimmer1).set_level(state);
+            id(dimmer1).set_level(level);
           }
 
 # Choix de la sortie active : toutes les secondes.
@@ -279,6 +339,27 @@ interval:
     then:
       - lambda: |-
           if (id(since_switch) < 1000) id(since_switch) += 1;
+
+          // ---- marche forcée programmée ----
+          // Active si : interrupteur ON, heure synchronisée, dans la plage, routeur activé, pas de surchauffe,
+          // et tension batterie >= tension mini (+ 0,5 V pour l'entrée : évite de battre autour du seuil).
+          const bool forced_was = id(forced_on);
+          bool forced_now = false;
+          const auto tnow = id(sntp_time).now();
+          if (id(forced_enable).state && tnow.is_valid() && id(activation).state && !id(overtemp).state) {
+            const float h = tnow.hour + tnow.minute / 60.0f;
+            const float a = id(forced_start).state;
+            const float b = id(forced_end).state;
+            bool in_window = false;
+            if (a < b) in_window = (h >= a && h < b);
+            else if (a > b) in_window = (h >= a || h < b);     // plage qui passe minuit
+            const float v = id(bv).has_state() ? id(bv).state : 0.0f;
+            const float vmin = id(forced_vmin).state;
+            const bool v_ok = forced_was ? (v >= vmin) : (v >= vmin + 0.5f);
+            forced_now = in_window && v_ok;
+          }
+          id(forced_on) = forced_now;
+
           int want = id(active_out);
           auto m = id(output_mode).active_index();
           const int mode = m.has_value() ? (int) *m : 0;    // 0 = sortie 1 seule, 1 = auto température, 2 = auto température + thermostat, 3 = sortie 2 seule
@@ -307,6 +388,12 @@ interval:
               }
             }
           }
+          // marche forcée : sortie imposée si elle n'est pas « Aiguillage actuel »
+          if (forced_now) {
+            const auto fo = id(forced_out).active_index();
+            if (fo.has_value() && *fo == 1) want = 1;
+            if (fo.has_value() && *fo == 2) want = 2;
+          }
           if (want != id(active_out)) {
             id(active_out) = want;
             id(therm_count) = 0;
@@ -315,6 +402,8 @@ interval:
             if (want == 1) id(therm_origin) = false;
             id(dimmer).set_level(id(last_level));   // ré-applique le niveau courant : l'ancienne sortie retombe à 0
           }
+          // début ou fin de la marche forcée : ré-applique le niveau pour que le plancher s'applique (ou se retire) tout de suite
+          if (forced_now != forced_was) id(dimmer).set_level(id(last_level));
 
 # Commande manuelle de la puissance (curseur 0-100 %) : pour tester le triac sur le banc.
 # A utiliser UNIQUEMENT avec `Routeur gel de la régulation` = ON (sinon deux écritures sur la même sortie).
@@ -344,7 +433,8 @@ victron_ble:
 ### Aiguillage des sorties : état courant (non mémorisé : repart sur la sortie 1 après un redémarrage)
 ###################################
 globals:
-  # Production jour / mois (nécessite le PZEM) : énergie cumulée du PZEM en Wh (NaN tant qu'il n'est pas activé) et repères du jour et du mois.
+  # Production jour / mois (nécessite le PZEM) : énergie cumulée du PZEM en Wh (NaN tant qu'il n'est pas activé) et repères du jour et du mois
+  # (pris à la première mesure de chaque nouveau jour / mois : fonctionne aussi si le routeur est coupé la nuit).
   - id: pzem_energy_wh
     type: float
     initial_value: 'NAN'
@@ -356,16 +446,29 @@ globals:
     type: float
     restore_value: yes
     initial_value: '0'
-  - id: energy_init
-    type: bool
+  # dates (AAAAMMJJ, AAAAMM) auxquelles les repères ci-dessus ont été pris
+  - id: ref_day
+    type: int
     restore_value: yes
-    initial_value: 'false'
+    initial_value: '0'
+  - id: ref_month
+    type: int
+    restore_value: yes
+    initial_value: '0'
+  # lectures ratées de la sonde DS18B20 depuis le démarrage (diagnostic)
+  - id: ds_fail
+    type: int
+    initial_value: '0'
   - id: active_out
     type: int
     initial_value: '1'
   - id: last_level
     type: float
     initial_value: '0.0'
+  # marche forcée programmée : active en ce moment (recalculé chaque seconde, jamais mémorisé)
+  - id: forced_on
+    type: bool
+    initial_value: 'false'
   # bascule par thermostat : secondes consécutives de coupure détectée, secondes passées sur la sortie 2, origine de la bascule
   - id: therm_count
     type: int
@@ -435,7 +538,11 @@ offsrmini:
 #     update_interval: 1s
 #     lambda: |-
 #       if (id(active_out) != 1 || id(since_switch) < 5) return NAN;
-#       return id(pzem_power).state;
+#       const float p = id(pzem_power).state;
+#       if (isnan(p)) return NAN;
+#       // zone morte : une résiduelle de quelques watts compte pour 0 W (voir pzem_zone_morte_w)
+#       if (p < ${pzem_zone_morte_w}) return 0.0f;
+#       return p;
 
 ###################################
 ### Bus 1-Wire
@@ -473,6 +580,19 @@ select:
       - "Sortie 2 seule"
     initial_option: "Sortie 1 seule"
     web_server: { sorting_weight: 45 }
+
+  # Marche forcée programmée : sortie utilisée pendant la plage (« Aiguillage actuel » = ne change pas l'aiguillage des sorties).
+  - platform: template
+    id: forced_out
+    name: "Marche forcée : sortie"
+    optimistic: true
+    restore_value: true
+    options:
+      - "Aiguillage actuel"
+      - "Sortie 1"
+      - "Sortie 2"
+    initial_option: "Aiguillage actuel"
+    web_server: { sorting_weight: 47 }
 
   # Multiplicateur de Kp/Ki/Kd (10 / 1 / 0.1 / 0.01), ajouté par Seby. Défaut 1 : ne change rien.
   - platform: offsrmini
@@ -543,6 +663,59 @@ number:
     mode: box
     entity_category: config
 
+  # ----- marche forcée programmée (plancher de puissance pendant une plage horaire, voir « Marche forcée : activée ») -----
+  - platform: template
+    id: forced_start
+    name: "Marche forcée : début (h)"
+    optimistic: true
+    restore_value: true
+    initial_value: '6.0'      # en heures décimales : 6.5 = 6 h 30
+    min_value: 0.0
+    max_value: 23.75
+    step: 0.25
+    unit_of_measurement: "h"
+    mode: box
+    web_server: { sorting_weight: 48 }
+
+  - platform: template
+    id: forced_end
+    name: "Marche forcée : fin (h)"
+    optimistic: true
+    restore_value: true
+    initial_value: '8.0'      # une fin avant le début = plage qui passe minuit ; début = fin = jamais
+    min_value: 0.0
+    max_value: 23.75
+    step: 0.25
+    unit_of_measurement: "h"
+    mode: box
+    web_server: { sorting_weight: 49 }
+
+  - platform: template
+    id: forced_power
+    name: "Marche forcée : puissance (%)"
+    optimistic: true
+    restore_value: true
+    initial_value: '30'
+    min_value: 0
+    max_value: 100
+    step: 1
+    unit_of_measurement: "%"
+    mode: box
+    web_server: { sorting_weight: 50 }
+
+  - platform: template
+    id: forced_vmin
+    name: "Marche forcée : tension mini (V)"
+    optimistic: true
+    restore_value: true
+    initial_value: '52.0'     # la marche forcée s'arrête sous cette tension (reprise à +0,5 V)
+    min_value: 5.0
+    max_value: 70.0
+    step: 0.1
+    unit_of_measurement: "V"
+    mode: box
+    web_server: { sorting_weight: 51 }
+
   - platform: template
     id: cal_temp_max
     name: "Température max"
@@ -592,6 +765,11 @@ number:
     output_max:
       name: "Sortie max"
       web_server: { sorting_weight: 190 }
+    # Niveau de sortie imposé quand offsr détecte la coupure du thermostat du ballon (0,40 = 40 % par défaut).
+    # Le baisser réduit la fuite du triac pendant l'attente ; nécessite le PZEM (power_id).
+    output_restart:
+      name: "Sortie redémarrage thermostat"
+      web_server: { sorting_weight: 195 }
 
 switch:
   # Relais statique du PCB (GPIO19, SSR D3808HK). Commande manuelle seulement : la logique température / tension du firmware
@@ -601,6 +779,15 @@ switch:
     name: "Relais statique"
     pin: ${pin_relay}
     restore_mode: ALWAYS_OFF
+
+  # Marche forcée programmée : plancher de puissance pendant la plage horaire réglée. Prend l'énergie dans la batterie :
+  # elle s'arrête sous « tension mini », à la surchauffe, si le routeur est désactivé ou si l'heure n'est pas synchronisée.
+  - platform: template
+    id: forced_enable
+    name: "Marche forcée : activée"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    web_server: { sorting_weight: 46 }
 
   - platform: template
     id: clamp_invert
@@ -808,7 +995,13 @@ sensor:
     lambda: |-
       const float e = id(pzem_energy_wh);
       if (isnan(e)) return NAN;
-      if (!id(energy_init)) { id(day_start_wh) = e; id(month_start_wh) = e; id(energy_init) = true; }
+      const auto t = id(sntp_time).now();
+      if (!t.is_valid()) return NAN;     // heure pas encore synchronisée : pas de chiffre faux
+      const int d = t.year * 10000 + t.month * 100 + t.day_of_month;
+      const int m = t.year * 100 + t.month;
+      // repères datés : un routeur coupé la nuit n'est jamais allumé à minuit, c'est donc la date qui décide, pas l'horloge
+      if (id(ref_day) != d)   { id(day_start_wh) = e;   id(ref_day) = d; }
+      if (id(ref_month) != m) { id(month_start_wh) = e; id(ref_month) = m; }
       if (e < id(day_start_wh)) id(day_start_wh) = e;
       return (e - id(day_start_wh)) / 1000.0f;
 
@@ -822,6 +1015,13 @@ sensor:
     lambda: |-
       const float e = id(pzem_energy_wh);
       if (isnan(e)) return NAN;
+      const auto t = id(sntp_time).now();
+      if (!t.is_valid()) return NAN;     // heure pas encore synchronisée : pas de chiffre faux
+      const int d = t.year * 10000 + t.month * 100 + t.day_of_month;
+      const int m = t.year * 100 + t.month;
+      // repères datés : un routeur coupé la nuit n'est jamais allumé à minuit, c'est donc la date qui décide, pas l'horloge
+      if (id(ref_day) != d)   { id(day_start_wh) = e;   id(ref_day) = d; }
+      if (id(ref_month) != m) { id(month_start_wh) = e; id(ref_month) = m; }
       if (e < id(month_start_wh)) id(month_start_wh) = e;
       return (e - id(month_start_wh)) / 1000.0f;
 
@@ -831,6 +1031,27 @@ sensor:
     name: "Température DS18B20"
     index: 0
     update_interval: 10s
+    # Une lecture ratée (bruit sur le câble, sonde clone) donne une valeur vide : on l'ignore et on garde la dernière valeur.
+    # Si plus aucune lecture valable pendant 5 min, la valeur redevient vide (sonde réellement perdue) : l'aiguillage des sorties
+    # repasse alors sur la sortie 1 par sécurité.
+    filters:
+      - lambda: |-
+          if (isnan(x)) id(ds_fail)++;
+          return x;
+      - filter_out: nan
+      - timeout:
+          timeout: 5min
+          value: !lambda 'return NAN;'
+
+  - platform: template
+    id: ds_fail_count
+    name: "DS18B20 lectures ratées"
+    accuracy_decimals: 0
+    state_class: total_increasing
+    update_interval: 60s
+    entity_category: diagnostic
+    lambda: |-
+      return id(ds_fail);
 
   - platform: wifi_signal
     name: "Signal Wi-Fi"
@@ -857,6 +1078,12 @@ binary_sensor:
     name: "Source de mesure OK"
     lambda: |-
       return id(bv).has_state() && id(bv).state >= 5.0f;
+
+  - platform: template
+    id: forced_active
+    name: "Marche forcée en cours"
+    lambda: |-
+      return id(forced_on);
 
   - platform: template
     id: overtemp
