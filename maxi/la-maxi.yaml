@@ -141,17 +141,6 @@ time:
   - platform: sntp
     id: sntp_time
     timezone: ${time_timezone}
-    on_time:
-      # À minuit : nouveau repère pour la production du jour ; le 1er du mois, aussi pour celle du mois (sans PZEM : rien).
-      - seconds: 0
-        minutes: 0
-        hours: 0
-        then:
-          - lambda: |-
-              const float e = id(pzem_energy_wh);
-              if (isnan(e)) return;
-              id(day_start_wh) = e;
-              if (id(sntp_time).now().day_of_month == 1) id(month_start_wh) = e;
 
 external_components:
   # offsrmini : copie renommée du composant offsr de Seby, adaptée 12 / 24 / 48 V (dossier components/ du dépôt, racine).
@@ -383,7 +372,8 @@ victron_ble:
 ### Aiguillage des sorties : état courant (non mémorisé : repart sur la sortie 1 après un redémarrage)
 ###################################
 globals:
-  # Production jour / mois (nécessite le PZEM) : énergie cumulée du PZEM en Wh (NaN tant qu'il n'est pas activé) et repères du jour et du mois.
+  # Production jour / mois (nécessite le PZEM) : énergie cumulée du PZEM en Wh (NaN tant qu'il n'est pas activé) et repères du jour et du mois
+  # (pris à la première mesure de chaque nouveau jour / mois : fonctionne aussi si le routeur est coupé la nuit).
   - id: pzem_energy_wh
     type: float
     initial_value: 'NAN'
@@ -395,10 +385,19 @@ globals:
     type: float
     restore_value: yes
     initial_value: '0'
-  - id: energy_init
-    type: bool
+  # dates (AAAAMMJJ, AAAAMM) auxquelles les repères ci-dessus ont été pris
+  - id: ref_day
+    type: int
     restore_value: yes
-    initial_value: 'false'
+    initial_value: '0'
+  - id: ref_month
+    type: int
+    restore_value: yes
+    initial_value: '0'
+  # lectures ratées de la sonde DS18B20 depuis le démarrage (diagnostic)
+  - id: ds_fail
+    type: int
+    initial_value: '0'
   - id: active_out
     type: int
     initial_value: '1'
@@ -935,7 +934,13 @@ sensor:
     lambda: |-
       const float e = id(pzem_energy_wh);
       if (isnan(e)) return NAN;
-      if (!id(energy_init)) { id(day_start_wh) = e; id(month_start_wh) = e; id(energy_init) = true; }
+      const auto t = id(sntp_time).now();
+      if (!t.is_valid()) return NAN;     // heure pas encore synchronisée : pas de chiffre faux
+      const int d = t.year * 10000 + t.month * 100 + t.day_of_month;
+      const int m = t.year * 100 + t.month;
+      // repères datés : un routeur coupé la nuit n'est jamais allumé à minuit, c'est donc la date qui décide, pas l'horloge
+      if (id(ref_day) != d)   { id(day_start_wh) = e;   id(ref_day) = d; }
+      if (id(ref_month) != m) { id(month_start_wh) = e; id(ref_month) = m; }
       if (e < id(day_start_wh)) id(day_start_wh) = e;
       return (e - id(day_start_wh)) / 1000.0f;
 
@@ -949,6 +954,13 @@ sensor:
     lambda: |-
       const float e = id(pzem_energy_wh);
       if (isnan(e)) return NAN;
+      const auto t = id(sntp_time).now();
+      if (!t.is_valid()) return NAN;     // heure pas encore synchronisée : pas de chiffre faux
+      const int d = t.year * 10000 + t.month * 100 + t.day_of_month;
+      const int m = t.year * 100 + t.month;
+      // repères datés : un routeur coupé la nuit n'est jamais allumé à minuit, c'est donc la date qui décide, pas l'horloge
+      if (id(ref_day) != d)   { id(day_start_wh) = e;   id(ref_day) = d; }
+      if (id(ref_month) != m) { id(month_start_wh) = e; id(ref_month) = m; }
       if (e < id(month_start_wh)) id(month_start_wh) = e;
       return (e - id(month_start_wh)) / 1000.0f;
 
@@ -962,10 +974,23 @@ sensor:
     # Si plus aucune lecture valable pendant 5 min, la valeur redevient vide (sonde réellement perdue) : l'aiguillage des sorties
     # repasse alors sur la sortie 1 par sécurité.
     filters:
+      - lambda: |-
+          if (isnan(x)) id(ds_fail)++;
+          return x;
       - filter_out: nan
       - timeout:
           timeout: 5min
           value: !lambda 'return NAN;'
+
+  - platform: template
+    id: ds_fail_count
+    name: "DS18B20 lectures ratées"
+    accuracy_decimals: 0
+    state_class: total_increasing
+    update_interval: 60s
+    entity_category: diagnostic
+    lambda: |-
+      return id(ds_fail);
 
   - platform: wifi_signal
     name: "Signal Wi-Fi"
